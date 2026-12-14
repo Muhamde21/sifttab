@@ -1,0 +1,75 @@
+use serde::{Deserialize, Serialize};
+
+use crate::tab_manager::TabInfo;
+
+/// Messages sent from the top chrome UI WebView to Rust.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum UiToRust {
+    Ready,
+    NewTab { url: Option<String> },
+    CloseTab { id: u32 },
+    SwitchTab { id: u32 },
+    Navigate { input: String },
+    Back,
+    Forward,
+    Reload,
+    FocusAddress,
+    ReopenClosed,
+    NextTab,
+    PrevTab,
+}
+
+/// Messages sent from content pages (initialization script) to Rust.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum PageToRust {
+    PageMeta {
+        tab_id: u32,
+        title: String,
+        url: String,
+        favicon: Option<String>,
+    },
+    Shortcut {
+        action: String,
+    },
+}
+
+/// State sync payload sent from Rust to the top chrome UI WebView.
+#[derive(Debug, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum RustToUi {
+    SyncState {
+        tabs: Vec<TabInfo>,
+        active_url: String,
+    },
+    FocusAddressBar,
+}
+
+/// Converts user address-bar input into a navigable URL or search query.
+pub fn normalize_address_input(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::from("https://duckduckgo.com");
+    }
+    if trimmed.starts_with("http://")
+        || trimmed.starts_with("https://")
+        || trimmed.starts_with("about:")
+    {
+        return trimmed.to_string();
+    }
+    if !trimmed.contains(' ') && trimmed.contains('.') {
+        return format!("https://{trimmed}");
+    }
+    let encoded: String = trimmed
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            b' ' => String::from("+"),
+            _ => format!("%{b:02X}"),
+        })
+        .collect();
+    format!("https://duckduckgo.com/?q={encoded}")
+}

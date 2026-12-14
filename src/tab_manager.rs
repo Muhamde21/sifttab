@@ -1,0 +1,154 @@
+use std::time::Instant;
+
+use serde::Serialize;
+
+use crate::tab::{Tab, TabState};
+
+/// Lightweight snapshot of tab metadata sent to the top chrome UI.
+#[derive(Debug, Clone, Serialize)]
+pub struct TabInfo {
+    pub id: u32,
+    pub url: String,
+    pub title: String,
+    pub favicon: Option<String>,
+    pub active: bool,
+}
+
+/// Manages open tabs, active/previous selection, and recently closed URLs (for Ctrl+Shift+T).
+pub struct TabManager {
+    pub tabs: Vec<Tab>,
+    pub active_id: Option<u32>,
+    pub previous_id: Option<u32>,
+    next_id: u32,
+    closed_urls: Vec<String>,
+}
+
+impl TabManager {
+    pub fn new() -> Self {
+        Self {
+            tabs: Vec::new(),
+            active_id: None,
+            previous_id: None,
+            next_id: 1,
+            closed_urls: Vec::new(),
+        }
+    }
+
+    pub fn allocate_id(&mut self) -> u32 {
+        let id = self.next_id;
+        self.next_id = self.next_id.saturating_add(1);
+        id
+    }
+
+    pub fn push_tab(&mut self, tab: Tab, activate: bool) -> u32 {
+        let id = tab.id;
+        self.tabs.push(tab);
+        if activate {
+            self.switch_to(id);
+        }
+        id
+    }
+
+    pub fn switch_to(&mut self, id: u32) -> bool {
+        if !self.tabs.iter().any(|t| t.id == id) {
+            return false;
+        }
+        if self.active_id != Some(id) {
+            self.previous_id = self.active_id;
+            self.active_id = Some(id);
+        }
+        for tab in &mut self.tabs {
+            let is_active = tab.id == id;
+            if is_active {
+                tab.last_active = Instant::now();
+                tab.state = TabState::Live;
+            }
+            if let Some(view) = &tab.view {
+                let _ = view.set_visible(is_active);
+            }
+        }
+        true
+    }
+
+    pub fn close_tab(&mut self, id: u32) -> Option<u32> {
+        let pos = self.tabs.iter().position(|t| t.id == id)?;
+        let removed = self.tabs.remove(pos);
+        if !removed.url.is_empty() && removed.url != "about:blank" {
+            self.closed_urls.push(removed.url);
+            if self.closed_urls.len() > 10 {
+                self.closed_urls.remove(0);
+            }
+        }
+
+        if self.active_id == Some(id) {
+            let next_active = self
+                .previous_id
+                .filter(|prev| self.tabs.iter().any(|t| t.id == *prev))
+                .or_else(|| {
+                    if self.tabs.is_empty() {
+                        None
+                    } else {
+                        let idx = pos.min(self.tabs.len() - 1);
+                        Some(self.tabs[idx].id)
+                    }
+                });
+            self.active_id = None;
+            self.previous_id = None;
+            if let Some(next_id) = next_active {
+                self.switch_to(next_id);
+            }
+            return next_active;
+        } else if self.previous_id == Some(id) {
+            self.previous_id = None;
+        }
+        self.active_id
+    }
+
+    pub fn pop_closed_url(&mut self) -> Option<String> {
+        self.closed_urls.pop()
+    }
+
+    pub fn next_tab(&mut self) -> Option<u32> {
+        let active = self.active_id?;
+        let idx = self.tabs.iter().position(|t| t.id == active)?;
+        let next_idx = (idx + 1) % self.tabs.len();
+        let next_id = self.tabs[next_idx].id;
+        self.switch_to(next_id);
+        Some(next_id)
+    }
+
+    pub fn prev_tab(&mut self) -> Option<u32> {
+        let active = self.active_id?;
+        let idx = self.tabs.iter().position(|t| t.id == active)?;
+        let prev_idx = if idx == 0 {
+            self.tabs.len() - 1
+        } else {
+            idx - 1
+        };
+        let prev_id = self.tabs[prev_idx].id;
+        self.switch_to(prev_id);
+        Some(prev_id)
+    }
+
+    pub fn active(&self) -> Option<&Tab> {
+        let id = self.active_id?;
+        self.tabs.iter().find(|t| t.id == id)
+    }
+
+    pub fn get_mut(&mut self, id: u32) -> Option<&mut Tab> {
+        self.tabs.iter_mut().find(|t| t.id == id)
+    }
+
+    pub fn ui_state(&self) -> Vec<TabInfo> {
+        self.tabs
+            .iter()
+            .map(|t| TabInfo {
+                id: t.id,
+                url: t.url.clone(),
+                title: t.title.clone(),
+                favicon: t.favicon.clone(),
+                active: self.active_id == Some(t.id),
+            })
+            .collect()
+    }
+}

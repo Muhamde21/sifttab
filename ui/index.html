@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lite Chrome</title>
+  <style>/*__STYLE__*/</style>
+</head>
+<body>
+  <header class="chrome-shell">
+    <div class="tab-strip" id="tab-strip">
+      <div class="brand-mark" title="Lite Browser" aria-hidden="true">
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="none">
+          <rect x="2" y="2" width="12" height="12" rx="3.5" stroke="currentColor" stroke-width="1.6"/>
+          <path d="M5.5 5v6h5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </div>
+      <div class="tabs-container" id="tabs-container" role="tablist"></div>
+      <button class="icon-btn new-tab-btn" id="new-tab-btn" title="New Tab (Ctrl+T)" aria-label="New Tab">+</button>
+    </div>
+    <div class="toolbar">
+      <div class="nav-group">
+        <button class="icon-btn" id="back-btn" title="Back (Alt+Left)" aria-label="Back">&#8592;</button>
+        <button class="icon-btn" id="forward-btn" title="Forward (Alt+Right)" aria-label="Forward">&#8594;</button>
+        <button class="icon-btn" id="reload-btn" title="Reload (F5)" aria-label="Reload">&#8635;</button>
+      </div>
+      <form class="address-form" id="address-form">
+        <input
+          type="text"
+          class="address-input"
+          id="address-input"
+          placeholder="Search or enter web address"
+          autocomplete="off"
+          spellcheck="false"
+        />
+      </form>
+      <button class="icon-btn theme-btn" id="theme-btn" title="Toggle Light/Dark theme" aria-label="Toggle Theme">&#9680;</button>
+    </div>
+  </header>
+  <script>/*__SCRIPT__*/</script>
+</body>
+</html>

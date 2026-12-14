@@ -1,0 +1,133 @@
+(function () {
+  const tabsContainer = document.getElementById("tabs-container");
+  const newTabBtn = document.getElementById("new-tab-btn");
+  const backBtn = document.getElementById("back-btn");
+  const forwardBtn = document.getElementById("forward-btn");
+  const reloadBtn = document.getElementById("reload-btn");
+  const addressForm = document.getElementById("address-form");
+  const addressInput = document.getElementById("address-input");
+  const themeBtn = document.getElementById("theme-btn");
+
+  const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+  document.documentElement.dataset.theme = prefersDark ? "dark" : "light";
+
+  function send(msg) {
+    window.ipc.postMessage(JSON.stringify(msg));
+  }
+
+  function renderTabs(tabs) {
+    tabsContainer.innerHTML = "";
+    for (const tab of tabs) {
+      const el = document.createElement("div");
+      el.className = "tab" + (tab.active ? " active" : "");
+      el.title = tab.title || tab.url;
+      el.setAttribute("role", "tab");
+      el.setAttribute("aria-selected", tab.active ? "true" : "false");
+
+      if (tab.favicon) {
+        const img = document.createElement("img");
+        img.className = "tab-favicon";
+        img.src = tab.favicon;
+        img.onerror = () => img.replaceWith(makeFallbackIcon());
+        el.appendChild(img);
+      } else {
+        el.appendChild(makeFallbackIcon());
+      }
+
+      const title = document.createElement("span");
+      title.className = "tab-title";
+      title.textContent = tab.title || "New Tab";
+      el.appendChild(title);
+
+      const close = document.createElement("button");
+      close.className = "tab-close";
+      close.textContent = "×";
+      close.title = "Close Tab (Ctrl+W)";
+      close.addEventListener("click", (e) => {
+        e.stopPropagation();
+        send({ type: "close_tab", id: tab.id });
+      });
+      el.appendChild(close);
+
+      el.addEventListener("click", () => {
+        send({ type: "switch_tab", id: tab.id });
+      });
+
+      tabsContainer.appendChild(el);
+    }
+  }
+
+  function makeFallbackIcon() {
+    const dot = document.createElement("span");
+    dot.className = "tab-favicon-fallback";
+    return dot;
+  }
+
+  window.__onRustMessage = function (msg) {
+    if (msg.type === "sync_state") {
+      renderTabs(msg.tabs || []);
+      if (document.activeElement !== addressInput) {
+        addressInput.value = msg.active_url || "";
+      }
+    } else if (msg.type === "focus_address_bar") {
+      addressInput.focus();
+      addressInput.select();
+    }
+  };
+
+  newTabBtn.addEventListener("click", () => send({ type: "new_tab", url: null }));
+  backBtn.addEventListener("click", () => send({ type: "back" }));
+  forwardBtn.addEventListener("click", () => send({ type: "forward" }));
+  reloadBtn.addEventListener("click", () => send({ type: "reload" }));
+
+  themeBtn.addEventListener("click", () => {
+    const cur = document.documentElement.dataset.theme;
+    document.documentElement.dataset.theme = cur === "dark" ? "light" : "dark";
+  });
+
+  addressForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    send({ type: "navigate", input: addressInput.value });
+    addressInput.blur();
+  });
+
+  addressInput.addEventListener("focus", () => {
+    setTimeout(() => addressInput.select(), 0);
+  });
+
+  window.addEventListener("keydown", (e) => {
+    if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === "t") {
+      e.preventDefault();
+      send({ type: "new_tab", url: null });
+    } else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "t") {
+      e.preventDefault();
+      send({ type: "reopen_closed" });
+    } else if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === "w") {
+      e.preventDefault();
+      // Active tab close handled via shortcut or click
+      const active = tabsContainer.querySelector(".tab.active");
+      if (active) active.querySelector(".tab-close").click();
+    } else if (e.ctrlKey && !e.shiftKey && e.key === "Tab") {
+      e.preventDefault();
+      send({ type: "next_tab" });
+    } else if (e.ctrlKey && e.shiftKey && e.key === "Tab") {
+      e.preventDefault();
+      send({ type: "prev_tab" });
+    } else if (e.ctrlKey && e.key.toLowerCase() === "l") {
+      e.preventDefault();
+      addressInput.focus();
+      addressInput.select();
+    } else if (e.key === "F5") {
+      e.preventDefault();
+      send({ type: "reload" });
+    } else if (e.altKey && e.key === "ArrowLeft") {
+      e.preventDefault();
+      send({ type: "back" });
+    } else if (e.altKey && e.key === "ArrowRight") {
+      e.preventDefault();
+      send({ type: "forward" });
+    }
+  });
+
+  send({ type: "ready" });
+})();
