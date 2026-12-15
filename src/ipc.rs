@@ -41,6 +41,7 @@ pub enum PageToRust {
         favicon: Option<String>,
     },
     DomReady,
+    PagePainted,
     SleepState {
         sx: f64,
         sy: f64,

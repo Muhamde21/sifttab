@@ -87,6 +87,7 @@ pub struct App {
     pub demo_sleep_20_after_secs: Option<u64>,
     pub demo_sleep_20_triggered: bool,
     pub cli_theme: Option<String>,
+    pub dark_mode: bool,
 }
 
 impl App {
@@ -181,6 +182,7 @@ impl App {
             demo_sleep_20_after_secs: None,
             demo_sleep_20_triggered: false,
             cli_theme: None,
+            dark_mode: true,
         };
 
         if !app.restore_session() {
@@ -257,7 +259,16 @@ impl App {
                         new MutationObserver(sendMeta).observe(titleEl, { childList: true, characterData: true, subtree: true });
                     }
                 });
-                window.addEventListener("load", sendMeta);
+                window.addEventListener("load", () => {
+                    sendMeta();
+                    if (post) {
+                        requestAnimationFrame(() => requestAnimationFrame(() => {
+                            try {
+                                post(JSON.stringify({ type: "page_painted" }));
+                            } catch (_) {}
+                        }));
+                    }
+                });
                 window.addEventListener("keydown", (e) => {
                     let action = null;
                     let num = null;
@@ -362,6 +373,7 @@ impl App {
             })
             .build_as_child(&self.window)?;
 
+        webview2_ext::set_default_background(&view, self.dark_mode);
         webview2_ext::apply_webview_settings(&view);
         webview2_ext::attach_navigation_guard(&view);
         webview2_ext::attach_audio_listener(&view, id, self.proxy.clone());
@@ -524,6 +536,9 @@ impl App {
                 }
             }
             PageToRust::DomReady => {
+                self.apply_wake_restore(tab_id);
+            }
+            PageToRust::PagePainted => {
                 self.finish_wake_tab(tab_id);
             }
             PageToRust::SleepState {
@@ -685,7 +700,13 @@ impl App {
         if let Some(pos) = args.iter().position(|a| a == "--theme") {
             if let Some(theme) = args.get(pos + 1) {
                 if theme == "dark" || theme == "light" {
+                    self.dark_mode = theme == "dark";
                     self.cli_theme = Some(theme.clone());
+                    for t in &self.tab_manager.tabs {
+                        if let Some(v) = &t.view {
+                            webview2_ext::set_default_background(v, self.dark_mode);
+                        }
+                    }
                     let _ = self.chrome_view.evaluate_script(&format!(
                         "window.__onRustMessage({{\"type\":\"set_theme\",\"theme\":\"{theme}\"}});"
                     ));
@@ -1188,12 +1209,12 @@ impl App {
             .with_html(html)
             .build_as_child(&self.window)
         {
+            webview2_ext::set_default_background(&overlay, self.dark_mode);
             self.snapshot_view = Some(overlay);
         }
     }
 
-    fn finish_wake_tab(&mut self, tab_id: u32) {
-        let is_active = self.tab_manager.active_id == Some(tab_id);
+    fn apply_wake_restore(&mut self, tab_id: u32) {
         let Some(tab) = self.tab_manager.get_mut(tab_id) else {
             return;
         };
@@ -1224,10 +1245,21 @@ impl App {
                     apply();
                     setTimeout(apply, 300);
                     setTimeout(apply, 600);
-                    setTimeout(apply, 900);
                 }})();"#
             );
             let _ = view.evaluate_script(&restore_js);
+        }
+    }
+
+    fn finish_wake_tab(&mut self, tab_id: u32) {
+        let is_active = self.tab_manager.active_id == Some(tab_id);
+        let Some(tab) = self.tab_manager.get_mut(tab_id) else {
+            return;
+        };
+        if !tab.waking {
+            return;
+        }
+        if let Some(view) = &tab.view {
             let _ = view.set_visible(is_active);
         }
         tab.waking = false;

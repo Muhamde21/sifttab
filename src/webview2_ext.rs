@@ -1,12 +1,12 @@
 use tao::event_loop::EventLoopProxy;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    ICoreWebView2, ICoreWebView2Profile3, ICoreWebView2Settings4, ICoreWebView2_13,
-    ICoreWebView2_19, ICoreWebView2_2, ICoreWebView2_3, ICoreWebView2_8,
-    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
-    COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BALANCED, COREWEBVIEW2_WEB_RESOURCE_CONTEXT,
-    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
-    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT,
-    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET,
+    ICoreWebView2, ICoreWebView2Controller2, ICoreWebView2Profile3, ICoreWebView2Settings4,
+    ICoreWebView2_13, ICoreWebView2_19, ICoreWebView2_2, ICoreWebView2_3, ICoreWebView2_8,
+    COREWEBVIEW2_COLOR, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL, COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BALANCED,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET,
     COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST,
 };
 use webview2_com::{
@@ -205,6 +205,33 @@ pub fn attach_adblock_filter(
     let mut token = 0i64;
     unsafe {
         let _ = core.add_WebResourceRequested(&handler, &mut token);
+    }
+}
+
+/// Sets the WebView2 controller's default background color so uninitialized
+/// or loading views never flash pure `#FFFFFF` white.
+pub fn set_default_background(view: &WebView, dark: bool) {
+    let controller = view.controller();
+    let Ok(ctrl2) = controller.cast::<ICoreWebView2Controller2>() else {
+        return;
+    };
+    let color = if dark {
+        COREWEBVIEW2_COLOR {
+            A: 255,
+            R: 22,
+            G: 24,
+            B: 29,
+        }
+    } else {
+        COREWEBVIEW2_COLOR {
+            A: 255,
+            R: 238,
+            G: 241,
+            B: 245,
+        }
+    };
+    unsafe {
+        let _ = ctrl2.SetDefaultBackgroundColor(color);
     }
 }
 

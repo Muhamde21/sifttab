@@ -98,10 +98,32 @@ fn save_stream_as_jpeg(stream: &IStream, out_path: &Path) -> Result<(), String> 
     };
 
     let rgb = resized.to_rgb8();
+    if is_mostly_blank(&rgb) {
+        return Err(String::from("Captured frame was blank/white"));
+    }
     let mut out_file = fs::File::create(out_path).map_err(|e| e.to_string())?;
     let mut encoder = JpegEncoder::new_with_quality(&mut out_file, JPEG_QUALITY);
     encoder.encode_image(&rgb).map_err(|e| e.to_string())?;
     Ok(())
+}
+
+fn is_mostly_blank(rgb: &image::RgbImage) -> bool {
+    let total = (rgb.width() as usize) * (rgb.height() as usize);
+    if total == 0 {
+        return true;
+    }
+    let mut sampled = 0usize;
+    let mut near_white = 0usize;
+    for (idx, px) in rgb.pixels().enumerate() {
+        if idx % 16 != 0 {
+            continue;
+        }
+        sampled += 1;
+        if px[0] >= 248 && px[1] >= 248 && px[2] >= 248 {
+            near_white += 1;
+        }
+    }
+    sampled > 0 && (near_white * 100 / sampled) >= 98
 }
 
 fn read_istream_bytes(stream: &IStream) -> Result<Vec<u8>, String> {
