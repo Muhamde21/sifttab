@@ -10,6 +10,7 @@ pub enum UiToRust {
     NewTab { url: Option<String> },
     CloseTab { id: u32 },
     SwitchTab { id: u32 },
+    SwitchTabNumber { num: u8 },
     Navigate { input: String },
     Back,
     Forward,
@@ -32,6 +33,7 @@ pub enum PageToRust {
     },
     Shortcut {
         action: String,
+        num: Option<u8>,
     },
 }
 
@@ -50,11 +52,12 @@ pub enum RustToUi {
 pub fn normalize_address_input(raw: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return String::from("https://duckduckgo.com");
+        return String::from("lite://newtab");
     }
     if trimmed.starts_with("http://")
         || trimmed.starts_with("https://")
         || trimmed.starts_with("about:")
+        || trimmed.starts_with("lite://")
     {
         return trimmed.to_string();
     }

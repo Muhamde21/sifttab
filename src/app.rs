@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use tao::{event_loop::EventLoopProxy, window::Window};
 use wry::{
     dpi::{LogicalPosition as WryPos, LogicalSize as WrySize, Position, Size},
+    http::{header::CONTENT_TYPE, Response},
     Rect, WebContext, WebView, WebViewBuilder,
 };
 
@@ -11,7 +12,7 @@ use crate::tab::Tab;
 use crate::tab_manager::TabManager;
 
 pub const CHROME_HEIGHT: u32 = 82;
-const DEFAULT_HOME_URL: &str = "https://duckduckgo.com";
+const DEFAULT_HOME_URL: &str = "lite://newtab";
 
 #[derive(Debug)]
 pub enum UserEvent {
@@ -91,7 +92,11 @@ impl App {
                 const TAB_ID = {id};
                 function getFavicon() {{
                     const link = document.querySelector("link[rel~='icon']");
-                    return link && link.href ? link.href : null;
+                    if (link && link.href) return link.href;
+                    if (location.protocol === "http:" || location.protocol === "https:") {{
+                        return location.origin + "/favicon.ico";
+                    }}
+                    return null;
                 }}
                 function sendMeta() {{
                     try {{
@@ -114,7 +119,12 @@ impl App {
                 window.addEventListener("load", sendMeta);
                 window.addEventListener("keydown", (e) => {{
                     let action = null;
-                    if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === "t") action = "new_tab";
+                    let num = null;
+                    if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key >= "1" && e.key <= "9") {{
+                        action = "switch_num";
+                        num = parseInt(e.key, 10);
+                    }}
+                    else if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === "t") action = "new_tab";
                     else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "t") action = "reopen_closed";
                     else if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === "w") action = "close_tab";
                     else if (e.ctrlKey && !e.shiftKey && e.key === "Tab") action = "next_tab";
@@ -126,7 +136,7 @@ impl App {
                     if (action) {{
                         e.preventDefault();
                         try {{
-                            window.ipc.postMessage(JSON.stringify({{ type: "shortcut", action }}));
+                            window.ipc.postMessage(JSON.stringify({{ type: "shortcut", action, num }}));
                         }} catch (_) {{}}
                     }}
                 }}, true);
@@ -136,6 +146,18 @@ impl App {
 
         let view = WebViewBuilder::with_web_context(&mut self.web_context)
             .with_bounds(content_rect(logical.width, logical.height))
+            .with_custom_protocol("lite".into(), |_webview_id, req| {
+                let uri = req.uri().to_string();
+                let body = if uri.contains("newtab") {
+                    include_str!("../ui/newtab.html").as_bytes().to_vec()
+                } else {
+                    b"<h1>Lite</h1><p>Unknown internal page.</p>".to_vec()
+                };
+                Response::builder()
+                    .header(CONTENT_TYPE, "text/html; charset=utf-8")
+                    .body(body.into())
+                    .unwrap_or_else(|_| Response::new(Vec::new().into()))
+            })
             .with_url(&target_url)
             .with_visible(activate)
             .with_initialization_script(&init_script)
@@ -174,6 +196,11 @@ impl App {
             }
             UiToRust::SwitchTab { id } => {
                 if self.tab_manager.switch_to(id) {
+                    self.sync_ui();
+                }
+            }
+            UiToRust::SwitchTabNumber { num } => {
+                if self.tab_manager.switch_to_number(num).is_some() {
                     self.sync_ui();
                 }
             }
@@ -246,7 +273,14 @@ impl App {
                     self.sync_ui();
                 }
             }
-            PageToRust::Shortcut { action } => match action.as_str() {
+            PageToRust::Shortcut { action, num } => match action.as_str() {
+                "switch_num" => {
+                    if let Some(n) = num {
+                        if self.tab_manager.switch_to_number(n).is_some() {
+                            self.sync_ui();
+                        }
+                    }
+                }
                 "new_tab" => {
                     let _ = self.create_tab(None, true);
                 }

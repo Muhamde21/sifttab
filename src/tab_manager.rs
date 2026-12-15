@@ -64,10 +64,30 @@ impl TabManager {
                 tab.state = TabState::Live;
             }
             if let Some(view) = &tab.view {
-                let _ = view.set_visible(is_active);
+                if let Err(err) = view.set_visible(is_active) {
+                    log::warn!("Failed to set visibility for tab {}: {err}", tab.id);
+                }
             }
         }
         true
+    }
+
+    /// Switches to 1-based tab index (`Ctrl+1..8`, and `Ctrl+9` selects the last tab).
+    pub fn switch_to_number(&mut self, num: u8) -> Option<u32> {
+        if self.tabs.is_empty() || num == 0 {
+            return None;
+        }
+        let target_idx = if num == 9 {
+            self.tabs.len() - 1
+        } else {
+            (num as usize).saturating_sub(1)
+        };
+        let id = self.tabs.get(target_idx)?.id;
+        if self.switch_to(id) {
+            Some(id)
+        } else {
+            None
+        }
     }
 
     pub fn close_tab(&mut self, id: u32) -> Option<u32> {
@@ -150,5 +170,35 @@ impl TabManager {
                 active: self.active_id == Some(t.id),
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rapid_30_tabs_and_edge_closes_no_panic() {
+        let mut tm = TabManager::new();
+        for i in 1..=30 {
+            let id = tm.allocate_id();
+            tm.push_tab(Tab::new(id, format!("https://example.com/{i}"), None), true);
+        }
+        assert_eq!(tm.tabs.len(), 30);
+        assert_eq!(tm.active_id, Some(30));
+
+        // Close first, last (active), middle, and switch_to_number
+        tm.close_tab(1);
+        tm.close_tab(30);
+        assert_eq!(tm.active_id, Some(29));
+        assert_eq!(tm.switch_to_number(1), Some(2));
+        assert_eq!(tm.switch_to_number(9), Some(29));
+
+        // Close all remaining tabs in arbitrary order
+        while let Some(first) = tm.tabs.first().map(|t| t.id) {
+            tm.close_tab(first);
+        }
+        assert!(tm.tabs.is_empty());
+        assert_eq!(tm.active_id, None);
     }
 }

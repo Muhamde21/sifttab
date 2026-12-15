@@ -96,7 +96,10 @@
   });
 
   window.addEventListener("keydown", (e) => {
-    if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === "t") {
+    if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key >= "1" && e.key <= "9") {
+      e.preventDefault();
+      send({ type: "switch_tab_number", num: parseInt(e.key, 10) });
+    } else if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === "t") {
       e.preventDefault();
       send({ type: "new_tab", url: null });
     } else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "t") {
