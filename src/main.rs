@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod adblock;
 mod app;
 mod ipc;
@@ -10,16 +12,51 @@ mod tab;
 mod tab_manager;
 mod webview2_ext;
 
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use tao::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder},
     window::WindowBuilder,
 };
+use windows::core::HSTRING;
+use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
 
 use crate::app::{App, UserEvent};
 
+fn install_panic_hook() {
+    std::panic::set_hook(Box::new(|info| {
+        let mut path = std::env::var("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| std::env::temp_dir());
+        path.push("LiteBrowser");
+        let _ = fs::create_dir_all(&path);
+        path.push("crash.log");
+
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) {
+            let _ = writeln!(file, "[{ts}] PANIC: {info}");
+        }
+    }));
+}
+
+fn show_error_dialog(title: &str, message: &str) {
+    let t = HSTRING::from(title);
+    let m = HSTRING::from(message);
+    unsafe {
+        let _ = MessageBoxW(None, &m, &t, MB_OK | MB_ICONERROR);
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    install_panic_hook();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
@@ -31,7 +68,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_min_inner_size(LogicalSize::new(520.0, 360.0))
         .build(&event_loop)?;
 
-    let mut app = App::new(window, proxy)?;
+    let mut app = match App::new(window, proxy) {
+        Ok(a) => a,
+        Err(err) => {
+            log::error!("App::new failed: {err}");
+            show_error_dialog(
+                "Lite Browser — WebView2 Error",
+                &format!(
+                    "Failed to initialize WebView2 Runtime:\n{err}\n\nPlease install Microsoft Edge WebView2 Runtime (Evergreen):\nhttps://developer.microsoft.com/en-us/microsoft-edge/webview2/"
+                ),
+            );
+            return Err(err.into());
+        }
+    };
     app.apply_cli_args();
 
     event_loop.run(move |event, _, control_flow| {

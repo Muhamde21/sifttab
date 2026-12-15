@@ -15,6 +15,7 @@
 | 2026-12-15 | Edge 159 (Baseline) | 20 (نفس المواقع) | - | - | - | - | **1089.0 Private WS** / 1587.2 Private / 2742.6 WS | 42 عملية `msedge.exe` بملف معزول — Lite وفّر **-63.3% Private WS** مقارنة بـ Edge |
 | 2026-12-15 | Step 8 (Session Restore) | 20 (مسترجعة) | 1/0/19 | 2.9 (PWS) | 80.4 (PWS) | 92.5 (PWS) | **217.7 Private WS** / 289.9 Private / 518.4 WS | فتح المتصفح بعد 20 تبويب (1 Live + 19 Sleeping): رام منخفض جداً عند الإقلاع |
 | 2026-12-15 | Step 9 (Adblock Engine) | 1 (`lite://newtab`) | 1/0/0 | 9.9 (PWS) | 48.4 (PWS) | 25.9 (PWS) | **121.7 Private WS** / 192.7 Private / 397.2 WS | محرك `adblock-rust` الكامل (EasyList 2.1MB + EasyPrivacy 1.5MB، `engine.dat` 6.2MB) أضاف **7.0 MB فقط** للعملية الرئيسية (`2.9 -> 9.9 MB`) |
+| 2026-12-15 | Step 14 (`--release` v0.1.0) | 13 (من `--demo-20-tabs` خلال 45ث) | - | 11.8 (PWS) | 154.1 (PWS) | 205.4 (PWS) | **452.9 Private WS** / 636.3 Private / 998.9 WS | نسخة الإصدار (`4.12 MB` مقابل `13.04 MB` debug) مع Adblock + Security Hardening |
 
 ## قياس زمن الرجوع
 

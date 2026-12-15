@@ -94,6 +94,19 @@ impl App {
         let scale = window.scale_factor();
         let logical = size.to_logical::<u32>(scale);
 
+        let data_root = resolve_data_root();
+        let settings_path = data_root.join("settings.json");
+        let history_path = data_root.join("history.json");
+        let bookmarks_path = data_root.join("bookmarks.json");
+        let history = storage::load_history(&history_path);
+        let bookmarks = storage::load_bookmarks(&bookmarks_path);
+        let settings = Settings::load_or_create(&settings_path);
+        if !settings.experimental_flags.is_empty() {
+            let joined = settings.experimental_flags.join(" ");
+            std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", &joined);
+            log::info!("WebView2 additional browser args: {joined}");
+        }
+
         let user_data_dir = resolve_user_data_dir();
         log::info!(
             "Using shared WebView2 user data dir: {}",
@@ -120,18 +133,6 @@ impl App {
             .build_as_child(&window)?;
 
         let tab_count = Arc::new(AtomicUsize::new(0));
-        let data_root = resolve_data_root();
-        let settings_path = data_root.join("settings.json");
-        let history_path = data_root.join("history.json");
-        let bookmarks_path = data_root.join("bookmarks.json");
-        let history = storage::load_history(&history_path);
-        let bookmarks = storage::load_bookmarks(&bookmarks_path);
-        let settings = Settings::load_or_create(&settings_path);
-        if !settings.experimental_flags.is_empty() {
-            let joined = settings.experimental_flags.join(" ");
-            std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", &joined);
-            log::info!("WebView2 additional browser args: {joined}");
-        }
         let adblocker = Adblocker::init(
             data_root.join("adblock"),
             settings.adblock_whitelist.clone(),
@@ -183,6 +184,7 @@ impl App {
         if !app.restore_session() {
             app.create_tab(Some(DEFAULT_HOME_URL.to_string()), true)?;
         }
+        log::info!("App initialized with {} tabs", app.tab_manager.tabs.len());
         Ok(app)
     }
 
