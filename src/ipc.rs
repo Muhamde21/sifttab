@@ -89,6 +89,11 @@ pub fn normalize_address_input_with_engine(raw: &str, engine: &str) -> String {
     {
         return trimmed.to_string();
     }
+    if trimmed.to_ascii_lowercase().starts_with("javascript:")
+        || trimmed.to_ascii_lowercase().starts_with("file:")
+    {
+        return String::from("lite://newtab");
+    }
     if !trimmed.contains(' ') && trimmed.contains('.') {
         return format!("https://{trimmed}");
     }
