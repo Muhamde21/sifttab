@@ -72,11 +72,13 @@ impl TabManager {
                             crate::webview2_ext::MemoryTarget::Normal,
                         );
                     }
+                    tab.state = TabState::Live;
+                } else if tab.view.is_some() && tab.state != TabState::Sleeping && !tab.prewaking {
+                    tab.state = TabState::Live;
                 }
-                tab.state = TabState::Live;
             }
             if let Some(view) = &tab.view {
-                if !tab.waking {
+                if !tab.waking && !tab.prewaking {
                     if let Err(err) = view.set_visible(is_active) {
                         log::warn!("Failed to set visibility for tab {}: {err}", tab.id);
                     }
@@ -266,5 +268,28 @@ mod tests {
         assert_eq!(t.state, TabState::Live);
         assert_eq!(t.scroll_y, 450.0);
         assert!(t.form_state_json.is_some());
+    }
+
+    #[test]
+    fn switch_to_preserves_sleeping_state_until_woken() {
+        let mut tm = TabManager::new();
+        let id1 = tm.allocate_id();
+        tm.push_tab(
+            Tab::new(id1, String::from("https://example.com/1"), None),
+            true,
+        );
+        let id2 = tm.allocate_id();
+        tm.push_tab(
+            Tab::new(id2, String::from("https://example.com/2"), None),
+            true,
+        );
+
+        if let Some(t1) = tm.get_mut(id1) {
+            t1.view = None;
+            t1.state = TabState::Sleeping;
+        }
+        assert!(tm.switch_to(id1));
+        assert_eq!(tm.active_id, Some(id1));
+        assert_eq!(tm.get_mut(id1).unwrap().state, TabState::Sleeping);
     }
 }

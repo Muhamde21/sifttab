@@ -208,6 +208,40 @@ pub fn attach_adblock_filter(
     }
 }
 
+/// Returns the themed RGBA background color tuple for `wry::WebViewBuilder::with_background_color`.
+pub fn theme_background_rgba(dark: bool) -> (u8, u8, u8, u8) {
+    if dark {
+        (22, 24, 29, 255)
+    } else {
+        (238, 241, 245, 255)
+    }
+}
+
+/// Paints the Win32 parent window background brush to match the active theme so
+/// any uncovered area during resize or child WebView swaps never flashes white.
+pub fn set_window_background(window: &tao::window::Window, dark: bool) {
+    use tao::platform::windows::WindowExtWindows;
+    use windows::Win32::Foundation::{COLORREF, HWND};
+    use windows::Win32::Graphics::Gdi::{
+        CreateSolidBrush, DeleteObject, InvalidateRect, HBRUSH, HGDIOBJ,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{SetClassLongPtrW, GCLP_HBRBACKGROUND};
+
+    let (r, g, b, _) = theme_background_rgba(dark);
+    let colorref = COLORREF((r as u32) | ((g as u32) << 8) | ((b as u32) << 16));
+    let hwnd = HWND(window.hwnd() as *mut core::ffi::c_void);
+    unsafe {
+        let brush: HBRUSH = CreateSolidBrush(colorref);
+        if !brush.is_invalid() {
+            let prev = SetClassLongPtrW(hwnd, GCLP_HBRBACKGROUND, brush.0 as isize);
+            if prev != 0 {
+                let _ = DeleteObject(HGDIOBJ(prev as *mut core::ffi::c_void));
+            }
+            let _ = InvalidateRect(Some(hwnd), None, true);
+        }
+    }
+}
+
 /// Sets the WebView2 controller's default background color so uninitialized
 /// or loading views never flash pure `#FFFFFF` white.
 pub fn set_default_background(view: &WebView, dark: bool) {
@@ -215,20 +249,12 @@ pub fn set_default_background(view: &WebView, dark: bool) {
     let Ok(ctrl2) = controller.cast::<ICoreWebView2Controller2>() else {
         return;
     };
-    let color = if dark {
-        COREWEBVIEW2_COLOR {
-            A: 255,
-            R: 22,
-            G: 24,
-            B: 29,
-        }
-    } else {
-        COREWEBVIEW2_COLOR {
-            A: 255,
-            R: 238,
-            G: 241,
-            B: 245,
-        }
+    let (r, g, b, a) = theme_background_rgba(dark);
+    let color = COREWEBVIEW2_COLOR {
+        A: a,
+        R: r,
+        G: g,
+        B: b,
     };
     unsafe {
         let _ = ctrl2.SetDefaultBackgroundColor(color);

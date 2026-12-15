@@ -119,8 +119,14 @@ impl App {
         let chrome_html = build_chrome_html();
         let ui_proxy = proxy.clone();
 
+        let args: Vec<String> = std::env::args().collect();
+        let initial_dark = !args
+            .windows(2)
+            .any(|w| w[0] == "--theme" && w[1] == "light");
+        webview2_ext::set_window_background(&window, initial_dark);
         let chrome_view = WebViewBuilder::with_web_context(&mut web_context)
             .with_bounds(chrome_rect(logical.width))
+            .with_background_color(webview2_ext::theme_background_rgba(initial_dark))
             .with_html(chrome_html)
             .with_ipc_handler(
                 move |req| match serde_json::from_str::<UiToRust>(req.body()) {
@@ -182,7 +188,7 @@ impl App {
             demo_sleep_20_after_secs: None,
             demo_sleep_20_triggered: false,
             cli_theme: None,
-            dark_mode: true,
+            dark_mode: initial_dark,
         };
 
         if !app.restore_session() {
@@ -247,6 +253,22 @@ impl App {
                         }));
                     } catch (_) {}
                 }
+                let paintedSent = false;
+                function sendPainted() {
+                    if (paintedSent || !post) return;
+                    paintedSent = true;
+                    const emit = () => {
+                        try {
+                            post(JSON.stringify({ type: "page_painted" }));
+                        } catch (_) {}
+                    };
+                    // Hidden WebViews throttle rAF indefinitely until visible; emit directly when hidden.
+                    if (document.hidden) {
+                        emit();
+                    } else {
+                        requestAnimationFrame(() => requestAnimationFrame(emit));
+                    }
+                }
                 window.addEventListener("DOMContentLoaded", () => {
                     sendMeta();
                     if (post) {
@@ -258,16 +280,11 @@ impl App {
                     if (titleEl) {
                         new MutationObserver(sendMeta).observe(titleEl, { childList: true, characterData: true, subtree: true });
                     }
+                    setTimeout(sendPainted, 180);
                 });
                 window.addEventListener("load", () => {
                     sendMeta();
-                    if (post) {
-                        requestAnimationFrame(() => requestAnimationFrame(() => {
-                            try {
-                                post(JSON.stringify({ type: "page_painted" }));
-                            } catch (_) {}
-                        }));
-                    }
+                    sendPainted();
                 });
                 window.addEventListener("keydown", (e) => {
                     let action = null;
@@ -302,6 +319,7 @@ impl App {
         let history_html = render_history_html(&self.history);
         let bookmarks_html = render_bookmarks_html(&self.bookmarks);
         let settings_html = render_settings_html(&self.settings, last_pws, cache_snapshot);
+        let newtab_theme = if self.dark_mode { "dark" } else { "light" };
 
         let view = WebViewBuilder::with_web_context(&mut self.web_context)
             .with_bounds(content_rect(logical.width, logical.height))
@@ -309,6 +327,10 @@ impl App {
                 let uri = req.uri().to_string();
                 let body = if uri.contains("newtab") {
                     include_str!("../ui/newtab.html")
+                        .replace(
+                            "<html lang=\"en\">",
+                            &format!("<html lang=\"en\" data-theme=\"{newtab_theme}\">"),
+                        )
                         .replace("/*__TOKENS__*/", include_str!("../ui/tokens.css"))
                         .into_bytes()
                 } else if uri.contains("history") {
@@ -341,6 +363,7 @@ impl App {
             })
             .with_url(target_url)
             .with_visible(visible)
+            .with_background_color(webview2_ext::theme_background_rgba(self.dark_mode))
             .with_initialization_script(init_script)
             .with_ipc_handler(move |req| {
                 if req.body().len() > 32 * 1024 {
@@ -539,6 +562,11 @@ impl App {
                 self.apply_wake_restore(tab_id);
             }
             PageToRust::PagePainted => {
+                if let Some(tab) = self.tab_manager.get_mut(tab_id) {
+                    if tab.prewaking {
+                        tab.prewake_painted = true;
+                    }
+                }
                 self.finish_wake_tab(tab_id);
             }
             PageToRust::SleepState {
@@ -702,9 +730,16 @@ impl App {
                 if theme == "dark" || theme == "light" {
                     self.dark_mode = theme == "dark";
                     self.cli_theme = Some(theme.clone());
+                    webview2_ext::set_window_background(&self.window, self.dark_mode);
+                    webview2_ext::set_default_background(&self.chrome_view, self.dark_mode);
                     for t in &self.tab_manager.tabs {
                         if let Some(v) = &t.view {
                             webview2_ext::set_default_background(v, self.dark_mode);
+                            if t.url.starts_with("lite://") {
+                                let _ = v.evaluate_script(&format!(
+                                    "document.documentElement.dataset.theme='{theme}';"
+                                ));
+                            }
                         }
                     }
                     let _ = self.chrome_view.evaluate_script(&format!(
@@ -1067,6 +1102,7 @@ impl App {
             if let Some(tab) = self.tab_manager.get_mut(id) {
                 tab.view = Some(view);
                 tab.prewaking = true;
+                tab.prewake_painted = false;
                 self.prewake_tab = Some((id, Instant::now()));
                 log::info!("Pre-waking sleeping tab {id} on hover");
             }
@@ -1082,6 +1118,7 @@ impl App {
             if tab.prewaking {
                 tab.view = None;
                 tab.prewaking = false;
+                tab.prewake_painted = false;
                 tab.state = TabState::Sleeping;
                 log::info!("Cancelled unused pre-wake for tab {id}");
             }
@@ -1137,36 +1174,69 @@ impl App {
     }
 
     fn wake_if_sleeping(&mut self, id: u32) {
-        let (is_sleeping, is_prewaking, url, title, has_snapshot) =
-            match self.tab_manager.get_mut(id) {
-                Some(t) => (
-                    t.state == TabState::Sleeping,
-                    t.prewaking,
-                    t.url.clone(),
-                    t.title.clone(),
-                    t.has_snapshot,
-                ),
-                None => return,
-            };
+        let (
+            is_sleeping,
+            is_prewaking,
+            prewake_painted,
+            is_waking,
+            has_view,
+            url,
+            title,
+            has_snapshot,
+        ) = match self.tab_manager.get_mut(id) {
+            Some(t) => (
+                t.state == TabState::Sleeping,
+                t.prewaking,
+                t.prewake_painted,
+                t.waking,
+                t.view.is_some(),
+                t.url.clone(),
+                t.title.clone(),
+                t.has_snapshot,
+            ),
+            None => return,
+        };
         if is_prewaking {
             self.prewake_tab = None;
+            if !prewake_painted {
+                self.show_snapshot_overlay(id, has_snapshot, &title, &url);
+                log::info!("Waking sleeping tab {id} ({url})");
+                if let Some(tab) = self.tab_manager.get_mut(id) {
+                    tab.prewaking = false;
+                    tab.prewake_painted = false;
+                    tab.state = TabState::Live;
+                    tab.waking = true;
+                    tab.waking_since = Some(Instant::now());
+                }
+                return;
+            }
             if let Some(tab) = self.tab_manager.get_mut(id) {
                 tab.prewaking = false;
+                tab.prewake_painted = false;
                 tab.state = TabState::Live;
                 if let Some(view) = &tab.view {
                     let _ = view.set_visible(true);
                 }
             }
+            self.apply_wake_restore(id);
             self.snapshot_view = None;
             snapshot::remove_snapshot(&self.cache_dir, id);
             return;
         }
-        if !is_sleeping {
+        if is_waking && has_view {
+            if self.snapshot_view.is_none() {
+                self.show_snapshot_overlay(id, has_snapshot, &title, &url);
+                log::info!("Waking sleeping tab {id} ({url})");
+            }
+            return;
+        }
+        if !is_sleeping && has_view {
             self.snapshot_view = None;
             return;
         }
 
         self.show_snapshot_overlay(id, has_snapshot, &title, &url);
+        log::info!("Waking sleeping tab {id} ({url})");
 
         match self.build_tab_webview(id, &url, false) {
             Ok(view) => {
@@ -1185,19 +1255,20 @@ impl App {
 
     fn show_snapshot_overlay(&mut self, tab_id: u32, has_snapshot: bool, title: &str, url: &str) {
         let snap_path = snapshot::snapshot_path(&self.cache_dir, tab_id);
+        let bg = if self.dark_mode { "#16181d" } else { "#eef1f5" };
         let html = if has_snapshot {
             if let Ok(bytes) = fs::read(&snap_path) {
                 let b64 = base64_encode(&bytes);
                 format!(
-                    r#"<!DOCTYPE html><html><body style="margin:0;background:#16181d;display:flex;align-items:flex-start;justify-content:center;overflow:hidden;">
+                    r#"<!DOCTYPE html><html><body style="margin:0;background:{bg};display:flex;align-items:flex-start;justify-content:center;overflow:hidden;">
                     <img src="data:image/jpeg;base64,{b64}" style="width:100%;height:auto;display:block;"/>
                     </body></html>"#
                 )
             } else {
-                render_waking_placeholder(title, url)
+                render_waking_placeholder(title, url, self.dark_mode)
             }
         } else {
-            render_waking_placeholder(title, url)
+            render_waking_placeholder(title, url, self.dark_mode)
         };
         let logical = self
             .window
@@ -1206,6 +1277,7 @@ impl App {
 
         if let Ok(overlay) = WebViewBuilder::with_web_context(&mut self.web_context)
             .with_bounds(content_rect(logical.width, logical.height))
+            .with_background_color(webview2_ext::theme_background_rgba(self.dark_mode))
             .with_html(html)
             .build_as_child(&self.window)
         {
@@ -1259,11 +1331,14 @@ impl App {
         if !tab.waking {
             return;
         }
+        log::info!("Finished waking tab {tab_id} (active={is_active})");
         if let Some(view) = &tab.view {
             let _ = view.set_visible(is_active);
         }
         tab.waking = false;
         tab.waking_since = None;
+        tab.prewaking = false;
+        tab.prewake_painted = false;
         tab.has_snapshot = false;
         if is_active {
             self.snapshot_view = None;
@@ -1662,14 +1737,19 @@ fn escape_html(s: &str) -> String {
         .replace('\'', "&#39;")
 }
 
-fn render_waking_placeholder(title: &str, url: &str) -> String {
+fn render_waking_placeholder(title: &str, url: &str, dark: bool) -> String {
     let t = escape_html(title);
     let u = escape_html(url);
+    let (bg, fg) = if dark {
+        ("#16181d", "#eef1f6")
+    } else {
+        ("#eef1f5", "#181b20")
+    };
     format!(
         r#"<!DOCTYPE html><html><head><meta charset='utf-8'><style>
-        body{{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;
-        font-family:system-ui,'Segoe UI',sans-serif;background:#16181d;color:#eef1f6;padding:24px;text-align:center;}}
-        @media(prefers-color-scheme:light){{body{{background:#eef1f5;color:#181b20;}}}}
+        *{{box-sizing:border-box;}}
+        html,body{{margin:0;height:100vh;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;
+        font-family:system-ui,'Segoe UI',sans-serif;background:{bg};color:{fg};padding:24px;text-align:center;}}
         .t{{font-size:16px;font-weight:600;margin-bottom:6px;}} .u{{font-size:12px;opacity:.7;word-break:break-all;max-width:520px;}}
         </style></head><body><div class='t'>Waking: {t}</div><div class='u'>{u}</div></body></html>"#
     )
