@@ -1,13 +1,13 @@
 # Lite Browser — Progress & Microsoft Edge Comparison Report / تقرير التقدم ومقارنة Microsoft Edge
 
-**Last Updated / آخر تحديث:** 2026-12-15  
+**Last Updated / آخر تحديث:** 2026-12-15 (Step 9)  
 **Project Path / مسار المشروع:** `C:\Users\muhamde\.gemini\antigravity\scratch\lite-browser`  
 **Edge Version Tested / إصدار Edge المختبر:** `159.0.4402.55` (`msedge.exe`)  
 **WebView2 Runtime:** `158.0.4370.61`  
 
 ---
 
-## 1. Completed Steps (Steps 0–8) / ما تم إنجازه (الخطوات 0 إلى 8)
+## 1. Completed Steps (Steps 0–9) / ما تم إنجازه (الخطوات 0 إلى 9)
 
 | Step / الخطوة | Summary (EN) | الملخص (AR) | Key Files / الملفات | Commit |
 | --- | --- | --- | --- | --- |
@@ -20,6 +20,7 @@
 | **Step 6** | Automatic RAM budget policy (`settings.json`: `BUDGET=500`, `SOFT=430`, `HARD=480`, `RESUME_BELOW=350`, `PrivateBytesGuard=1536`), cooldown, `policy_log.txt`, tab state dots | سياسة ميزانية الرام التلقائية (`settings.json`) مع `cooldown` لمنع التذبذب، سجل `policy_log.txt`، ونقاط حالة التبويبات | `src/settings.rs`, `src/app.rs`, `ui/*` | `d586526` |
 | **Step 7** | Hover `Pre-wake` (>150ms, 1 slot, 10s TTL, `SOFT_LIMIT` guard), shared HTTP disk cache, orphan snapshot cleanup, `ClearCache` IPC | `Pre-wake` عند وقوف الماوس `> 150ms` (تبويب واحد، مهلة 10ث، وحماية `SOFT_LIMIT`) + كاش القرص + تنظيف اليتامى | `src/app.rs`, `src/ipc.rs`, `src/tab.rs`, `ui/app.js` | `70920b0` |
 | **Step 8** | Atomic `session.json` save/restore (30s + debounced + exit), corrupt/old-version `.bak` recovery, `Ctrl+Shift+T` across restarts; restores 19/20 tabs as `Sleeping` | حفظ ذرّي للجلسة (`session.json`) واسترجاعها (19 من 20 تبويباً بحالة `Sleeping` عند الإقلاع) مع تعافي `.bak` | `src/session.rs`, `src/app.rs`, `src/main.rs`, `src/tab_manager.rs` | `b8d55f3` |
+| **Step 9** | `adblock-rust` (`0.13.7`) with EasyList + EasyPrivacy, serialized `engine.dat` (6.2 MB), `WebResourceRequested` 403 blocking, `Blocked: N` badge & per-site whitelist (+7.0 MB main PWS) | حظر الإعلانات عبر `adblock-rust` (EasyList + EasyPrivacy) مع `engine.dat` مسلسَل، اعتراض `WebResourceRequested`، وعداد `Blocked: N` مع whitelist للمواقع (+7.0 MB فقط) | `src/adblock.rs`, `src/webview2_ext.rs`, `src/settings.rs`, `src/app.rs`, `ui/*` | `c6e09d9` |
 
 ---
 
@@ -35,11 +36,13 @@ Tested with the **exact same 20 URLs** in an isolated profile for each browser /
 | **Startup After Session Restore (`1 Live / 19 Sleep`) — Private WS** | — | **217.7 MB** | ~218 MB for 20 restored tabs |
 | **Startup After Session Restore — Private Bytes** | — | **289.9 MB** | — |
 | **Startup After Session Restore — Working Set** | — | **518.4 MB** | — |
+| **Step 9 Adblock Engine Overhead (`1 Tab`, EasyList + EasyPrivacy)** | — | **+7.0 MB PWS** (`2.9 -> 9.9 MB`) | Total 1-tab PWS: `121.7 MB` |
 
 ### Key Technical Notes / ملاحظات تقنية مهمة
 1. **Monitor Accuracy / دقة المراقب:** `memory_monitor.rs` `Private Working Set` (`111.2 MB`) matched Windows `Win32_PerfFormattedData_PerfProc_Process.WorkingSetPrivate` (`115.4 MB`) within **3.6%** (well within the ±10% target).
 2. **Why `Sleeping` was essential / لماذا كان النوم ضرورياً:** `TrySuspend` alone (Step 4, 10 tabs) cut `Working Set` by **67.1%** (`2067.8 -> 679.5 MB`) but `Private Bytes` by only **14.5%**; `Sleeping` (`view = None`) in Step 5 + Step 6 auto-policy brought 20 tabs down to **399.8 MB Private WS**.
 3. **Session Restore Impact / أثر استرجاع الجلسة:** Reopening Lite with 20 saved tabs (`1 Live + 19 Sleeping`) uses only **217.7 MB Private WS** (`289.9 MB` Private Bytes).
+4. **Adblock Engine Efficiency / كفاءة محرك الحظر:** Full EasyList (`2.14 MB`) + EasyPrivacy (`1.53 MB`) compiled and serialized to `engine.dat` (`6.21 MB`) adds only **7.0 MB Private WS** to `lite-browser.exe`.
 
 ---
 
@@ -58,10 +61,11 @@ lite-browser/
 │  ├─ tab.rs             (Tab + TabState { Live, Suspended, Sleeping })
 │  ├─ tab_manager.rs     (Tab list, switching, closed history + unit tests)
 │  ├─ memory_monitor.rs  (Private WS, Private Bytes, Working Set, CSV)
-│  ├─ webview2_ext.rs    (TrySuspend, Resume, MemoryUsageTargetLevel, Audio)
+│  ├─ webview2_ext.rs    (TrySuspend, Resume, MemoryTarget, Audio, Adblock filter)
 │  ├─ snapshot.rs        (CapturePreview JPEG on disk + cleanup)
-│  ├─ settings.rs        (settings.json thresholds & limits)
+│  ├─ settings.rs        (settings.json thresholds, limits & adblock whitelist)
 │  ├─ session.rs         (Atomic session.json save/restore + .bak recovery)
+│  ├─ adblock.rs         (adblock-rust EasyList/EasyPrivacy + engine.dat + whitelist)
 │  └─ ipc.rs             (JSON IPC messages & URL normalization)
 └─ ui/
    ├─ index.html
@@ -72,8 +76,7 @@ lite-browser/
 
 ---
 
-## 4. Remaining Roadmap (Steps 9–14) / الخطوات القادمة
-- **Step 9:** Ad & tracker blocking (`adblock-rust`, EasyList/EasyPrivacy, per-site whitelist).
+## 4. Remaining Roadmap (Steps 10–14) / الخطوات القادمة
 - **Step 10:** WebView2 tuning (`AdditionalBrowserArguments`, `TrackingPrevention`, `lite://diagnostics`, optional extension import).
 - **Step 11:** Core browser features (Downloads, History, Bookmarks, Ctrl+F, Zoom, Permissions, Error pages).
 - **Step 12:** Security & Privacy review (`cargo audit`, CSP, IPC isolation, `SECURITY.md`).
