@@ -53,6 +53,20 @@ pub enum PageToRust {
         action: String,
         num: Option<u8>,
     },
+    SaveSettings {
+        tab_id: u32,
+        budget_mb: f64,
+        soft_limit_mb: f64,
+        hard_limit_mb: f64,
+        max_live: usize,
+        max_suspended: usize,
+        idle_suspend_secs: u64,
+        adblock_enabled: bool,
+        search_engine: String,
+    },
+    ResetSettings {
+        tab_id: u32,
+    },
 }
 
 /// State sync payload sent from Rust to the top chrome UI WebView.

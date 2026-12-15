@@ -277,6 +277,7 @@ impl App {
         let last_pws = self.last_private_ws_mb;
         let history_html = render_history_html(&self.history);
         let bookmarks_html = render_bookmarks_html(&self.bookmarks);
+        let settings_html = render_settings_html(&self.settings, last_pws, cache_snapshot);
 
         WebViewBuilder::with_web_context(&mut self.web_context)
             .with_bounds(content_rect(logical.width, logical.height))
@@ -288,6 +289,8 @@ impl App {
                     history_html.as_bytes().to_vec()
                 } else if uri.contains("bookmarks") {
                     bookmarks_html.as_bytes().to_vec()
+                } else if uri.contains("settings") {
+                    settings_html.as_bytes().to_vec()
                 } else if uri.contains("diagnostics") {
                     format!(
                         "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Lite Diagnostics</title>\
@@ -530,6 +533,49 @@ impl App {
                 "forward" => self.handle_ui_message(UiToRust::Forward),
                 _ => {}
             },
+            PageToRust::SaveSettings {
+                tab_id,
+                budget_mb,
+                soft_limit_mb,
+                hard_limit_mb,
+                max_live,
+                max_suspended,
+                idle_suspend_secs,
+                adblock_enabled,
+                search_engine,
+            } => {
+                let is_settings_tab = self
+                    .tab_manager
+                    .tabs
+                    .iter()
+                    .any(|t| t.id == tab_id && t.url.starts_with("lite://settings"));
+                if is_settings_tab {
+                    self.settings.budget_mb = budget_mb.clamp(200.0, 4096.0);
+                    self.settings.soft_limit_mb = soft_limit_mb.clamp(150.0, 3500.0);
+                    self.settings.hard_limit_mb = hard_limit_mb.clamp(200.0, 4000.0);
+                    self.settings.max_live = max_live.clamp(1, 10);
+                    self.settings.max_suspended = max_suspended.clamp(0, 20);
+                    self.settings.idle_suspend_secs = idle_suspend_secs.clamp(15, 3600);
+                    self.settings.adblock_enabled = adblock_enabled;
+                    self.settings.search_engine = search_engine;
+                    *self.adblocker.enabled.borrow_mut() = adblock_enabled;
+                    self.settings.save(&self.settings_path);
+                    self.sync_ui();
+                }
+            }
+            PageToRust::ResetSettings { tab_id } => {
+                let is_settings_tab = self
+                    .tab_manager
+                    .tabs
+                    .iter()
+                    .any(|t| t.id == tab_id && t.url.starts_with("lite://settings"));
+                if is_settings_tab {
+                    self.settings = Settings::default();
+                    *self.adblocker.enabled.borrow_mut() = self.settings.adblock_enabled;
+                    self.settings.save(&self.settings_path);
+                    self.sync_ui();
+                }
+            }
         }
     }
 
@@ -1382,6 +1428,73 @@ fn resolve_data_root() -> PathBuf {
 
 fn resolve_user_data_dir() -> PathBuf {
     resolve_data_root().join("UserData")
+}
+
+fn render_settings_html(s: &Settings, last_pws: f64, open_tabs: usize) -> String {
+    format!(
+        r#"<!DOCTYPE html><html><head><meta charset='utf-8'><title>Lite Settings</title>
+<style>
+body{{font-family:'Segoe UI',sans-serif;padding:24px;background:#1e2024;color:#f2f4f8;max-width:680px;margin:auto;}}
+h2{{margin-bottom:16px;}} .card{{background:#2b2d32;padding:16px;border-radius:10px;margin-bottom:16px;}}
+label{{display:flex;justify-content:space-between;align-items:center;margin:8px 0;font-size:14px;}}
+input,select{{background:#1e2024;color:#f2f4f8;border:1px solid #3d4048;border-radius:6px;padding:4px 8px;width:140px;}}
+button{{padding:8px 16px;border:none;border-radius:6px;background:#0067c0;color:#fff;cursor:pointer;margin-right:8px;}}
+button.sec{{background:#3d4048;}}
+</style></head><body>
+<h2>Lite Browser Settings</h2>
+<div class='card'><b>Live Stats:</b> {open_tabs} open tabs | Private WS: {last_pws:.1} MB</div>
+<div class='card'>
+  <h3>Memory &amp; Performance</h3>
+  <label>Budget (MB) <input id='budget' type='number' value='{}'></label>
+  <label>Soft Limit (MB) <input id='soft' type='number' value='{}'></label>
+  <label>Hard Limit (MB) <input id='hard' type='number' value='{}'></label>
+  <label>Max Live Tabs <input id='max_live' type='number' value='{}'></label>
+  <label>Max Suspended Tabs <input id='max_susp' type='number' value='{}'></label>
+  <label>Idle Suspend (sec) <input id='idle' type='number' value='{}'></label>
+</div>
+<div class='card'>
+  <h3>Privacy &amp; General</h3>
+  <label>Adblock Enabled <input id='adblock' type='checkbox' {} style='width:auto'></label>
+  <label>Search Engine <select id='engine'>
+    <option value='duckduckgo'>DuckDuckGo</option>
+    <option value='google'>Google</option>
+    <option value='bing'>Bing</option>
+    <option value='brave'>Brave</option>
+  </select></label>
+</div>
+<button onclick='save()'>Save</button>
+<button class='sec' onclick='reset()'>Restore Defaults</button>
+<span id='msg'></span>
+<script>
+document.getElementById('engine').value = '{}';
+function save() {{
+  window.ipc.postMessage(JSON.stringify({{
+    type:'save_settings', tab_id: 1,
+    budget_mb: +document.getElementById('budget').value,
+    soft_limit_mb: +document.getElementById('soft').value,
+    hard_limit_mb: +document.getElementById('hard').value,
+    max_live: +document.getElementById('max_live').value,
+    max_suspended: +document.getElementById('max_susp').value,
+    idle_suspend_secs: +document.getElementById('idle').value,
+    adblock_enabled: document.getElementById('adblock').checked,
+    search_engine: document.getElementById('engine').value
+  }}));
+  document.getElementById('msg').textContent = 'Saved!';
+}}
+function reset() {{
+  window.ipc.postMessage(JSON.stringify({{ type:'reset_settings', tab_id: 1 }}));
+  location.reload();
+}}
+</script></body></html>"#,
+        s.budget_mb,
+        s.soft_limit_mb,
+        s.hard_limit_mb,
+        s.max_live,
+        s.max_suspended,
+        s.idle_suspend_secs,
+        if s.adblock_enabled { "checked" } else { "" },
+        s.search_engine
+    )
 }
 
 fn render_history_html(entries: &[HistoryEntry]) -> String {
