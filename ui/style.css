@@ -102,6 +102,10 @@ html, body {
   font-weight: 500;
 }
 
+.tab.suspended {
+  opacity: 0.62;
+}
+
 .tab-favicon {
   width: 14px;
   height: 14px;

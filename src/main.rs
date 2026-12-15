@@ -3,6 +3,7 @@ mod ipc;
 mod memory_monitor;
 mod tab;
 mod tab_manager;
+mod webview2_ext;
 
 use tao::{
     dpi::LogicalSize,
@@ -26,6 +27,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .build(&event_loop)?;
 
     let mut app = App::new(window, proxy)?;
+    app.apply_cli_args();
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -51,6 +53,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 UserEvent::MemorySnapshot(report) => {
                     app.handle_memory_snapshot(report);
+                }
+                UserEvent::SuspendResult { tab_id, ok } => {
+                    app.handle_suspend_result(tab_id, ok);
+                }
+                UserEvent::AudioStateChanged { tab_id, playing } => {
+                    app.handle_audio_changed(tab_id, playing);
                 }
             },
             _ => {}

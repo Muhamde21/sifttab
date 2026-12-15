@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::time::Instant;
 
 use tao::{event_loop::EventLoopProxy, window::Window};
 use wry::{
@@ -11,11 +12,14 @@ use wry::{
 
 use crate::ipc::{normalize_address_input, PageToRust, RustToUi, UiToRust};
 use crate::memory_monitor::{self, MemoryReport};
-use crate::tab::Tab;
+use crate::tab::{Tab, TabState};
 use crate::tab_manager::TabManager;
+use crate::webview2_ext::{self, MemoryTarget};
 
 pub const CHROME_HEIGHT: u32 = 82;
 const DEFAULT_HOME_URL: &str = "lite://newtab";
+const IDLE_SUSPEND_SECS: u64 = 120;
+const MAX_SUSPENDED: usize = 5;
 
 #[derive(Debug)]
 pub enum UserEvent {
@@ -23,6 +27,8 @@ pub enum UserEvent {
     PageMessage(PageToRust),
     OpenNewTab(String),
     MemorySnapshot(MemoryReport),
+    SuspendResult { tab_id: u32, ok: bool },
+    AudioStateChanged { tab_id: u32, playing: bool },
 }
 
 pub struct App {
@@ -32,6 +38,9 @@ pub struct App {
     pub tab_manager: TabManager,
     pub proxy: EventLoopProxy<UserEvent>,
     pub tab_count: Arc<AtomicUsize>,
+    pub started_at: Instant,
+    pub demo_suspend_after_secs: Option<u64>,
+    pub demo_suspend_triggered: bool,
 }
 
 impl App {
@@ -76,6 +85,9 @@ impl App {
             tab_manager: TabManager::new(),
             proxy,
             tab_count,
+            started_at: Instant::now(),
+            demo_suspend_after_secs: None,
+            demo_suspend_triggered: false,
         };
 
         app.create_tab(Some(DEFAULT_HOME_URL.to_string()), true)?;
@@ -190,6 +202,9 @@ impl App {
             .build_as_child(&self.window)?;
 
         let tab = Tab::new(id, target_url, Some(view));
+        if let Some(v) = &tab.view {
+            webview2_ext::attach_audio_listener(v, id, self.proxy.clone());
+        }
         self.tab_manager.push_tab(tab, activate);
         self.tab_count
             .store(self.tab_manager.tabs.len(), Ordering::Relaxed);
@@ -336,11 +351,143 @@ impl App {
         }
     }
 
-    pub fn handle_memory_snapshot(&self, report: MemoryReport) {
+    pub fn apply_cli_args(&mut self) {
+        let args: Vec<String> = std::env::args().collect();
+        if args.iter().any(|a| a == "--demo-10-tabs") {
+            let demo_urls = [
+                "https://en.wikipedia.org/wiki/Rust_(programming_language)",
+                "https://github.com/tauri-apps/wry",
+                "https://www.rust-lang.org",
+                "https://developer.mozilla.org/en-US/docs/Web/JavaScript",
+                "https://news.ycombinator.com",
+                "https://example.com",
+                "https://www.python.org",
+                "https://stackoverflow.com/questions",
+                "https://www.bbc.com/news",
+                "https://duckduckgo.com",
+            ];
+            // Replace initial tab with first URL, then open the remaining 9.
+            if let Some(first_id) = self.tab_manager.tabs.first().map(|t| t.id) {
+                if let Some(tab) = self.tab_manager.get_mut(first_id) {
+                    tab.url = demo_urls[0].to_string();
+                    if let Some(v) = &tab.view {
+                        let _ = v.load_url(demo_urls[0]);
+                    }
+                }
+            }
+            for url in &demo_urls[1..] {
+                let _ = self.create_tab(Some((*url).to_string()), false);
+            }
+            self.sync_ui();
+        }
+        if let Some(pos) = args.iter().position(|a| a == "--suspend-after") {
+            if let Some(secs_str) = args.get(pos + 1) {
+                if let Ok(secs) = secs_str.parse::<u64>() {
+                    self.demo_suspend_after_secs = Some(secs);
+                }
+            }
+        }
+    }
+
+    pub fn handle_memory_snapshot(&mut self, report: MemoryReport) {
         if let Ok(json) = serde_json::to_string(&RustToUi::MemoryUpdate { report }) {
             let _ = self
                 .chrome_view
                 .evaluate_script(&format!("window.__onRustMessage({json});"));
+        }
+
+        if let Some(after) = self.demo_suspend_after_secs {
+            if !self.demo_suspend_triggered && self.started_at.elapsed().as_secs() >= after {
+                self.demo_suspend_triggered = true;
+                let candidates: Vec<u32> = self
+                    .tab_manager
+                    .tabs
+                    .iter()
+                    .filter(|t| {
+                        Some(t.id) != self.tab_manager.active_id
+                            && Some(t.id) != self.tab_manager.previous_id
+                            && t.state == TabState::Live
+                            && !t.no_sleep
+                    })
+                    .take(8)
+                    .map(|t| t.id)
+                    .collect();
+                for id in candidates {
+                    self.suspend_tab(id);
+                }
+            }
+        } else {
+            self.run_idle_suspend_policy();
+        }
+    }
+
+    fn run_idle_suspend_policy(&mut self) {
+        let suspended_count = self
+            .tab_manager
+            .tabs
+            .iter()
+            .filter(|t| t.state == TabState::Suspended)
+            .count();
+        if suspended_count >= MAX_SUSPENDED {
+            return;
+        }
+
+        let candidate = self
+            .tab_manager
+            .tabs
+            .iter()
+            .filter(|t| {
+                Some(t.id) != self.tab_manager.active_id
+                    && Some(t.id) != self.tab_manager.previous_id
+                    && t.state == TabState::Live
+                    && !t.no_sleep
+                    && t.last_active.elapsed().as_secs() >= IDLE_SUSPEND_SECS
+            })
+            .min_by_key(|t| t.last_active)
+            .map(|t| t.id);
+
+        if let Some(id) = candidate {
+            self.suspend_tab(id);
+        }
+    }
+
+    fn suspend_tab(&mut self, id: u32) {
+        let Some(tab) = self.tab_manager.get_mut(id) else {
+            return;
+        };
+        if tab.state != TabState::Live || tab.no_sleep {
+            return;
+        }
+        if let Some(view) = &tab.view {
+            let _ = view.evaluate_script(
+                "document.querySelectorAll('video,audio').forEach(m => { try { m.pause(); } catch(_){} });",
+            );
+            let _ = view.set_visible(false);
+            webview2_ext::set_memory_target(view, MemoryTarget::Low);
+            let started = webview2_ext::try_suspend(view, id, self.proxy.clone());
+            if !started {
+                log::warn!("Suspend fallback (hide + low memory target) for tab {id}");
+            }
+        }
+    }
+
+    pub fn handle_suspend_result(&mut self, tab_id: u32, ok: bool) {
+        if !ok {
+            return;
+        }
+        if self.tab_manager.active_id == Some(tab_id) {
+            return;
+        }
+        if let Some(tab) = self.tab_manager.get_mut(tab_id) {
+            tab.state = TabState::Suspended;
+            self.sync_ui();
+        }
+    }
+
+    pub fn handle_audio_changed(&mut self, tab_id: u32, playing: bool) {
+        if let Some(tab) = self.tab_manager.get_mut(tab_id) {
+            tab.no_sleep = playing;
+            self.sync_ui();
         }
     }
 

@@ -20,8 +20,8 @@
     tabsContainer.innerHTML = "";
     for (const tab of tabs) {
       const el = document.createElement("div");
-      el.className = "tab" + (tab.active ? " active" : "");
-      el.title = tab.title || tab.url;
+      el.className = "tab" + (tab.active ? " active" : "") + (tab.state === "suspended" ? " suspended" : "");
+      el.title = (tab.title || tab.url) + (tab.state === "suspended" ? " [Suspended]" : "") + (tab.no_sleep ? " [Audio/Protected]" : "");
       el.setAttribute("role", "tab");
       el.setAttribute("aria-selected", tab.active ? "true" : "false");
 

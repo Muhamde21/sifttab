@@ -12,6 +12,8 @@ pub struct TabInfo {
     pub title: String,
     pub favicon: Option<String>,
     pub active: bool,
+    pub state: String,
+    pub no_sleep: bool,
 }
 
 /// Manages open tabs, active/previous selection, and recently closed URLs (for Ctrl+Shift+T).
@@ -61,6 +63,15 @@ impl TabManager {
             let is_active = tab.id == id;
             if is_active {
                 tab.last_active = Instant::now();
+                if tab.state == TabState::Suspended {
+                    if let Some(view) = &tab.view {
+                        crate::webview2_ext::resume(view);
+                        crate::webview2_ext::set_memory_target(
+                            view,
+                            crate::webview2_ext::MemoryTarget::Normal,
+                        );
+                    }
+                }
                 tab.state = TabState::Live;
             }
             if let Some(view) = &tab.view {
@@ -168,6 +179,12 @@ impl TabManager {
                 title: t.title.clone(),
                 favicon: t.favicon.clone(),
                 active: self.active_id == Some(t.id),
+                state: match t.state {
+                    TabState::Live => String::from("live"),
+                    TabState::Suspended => String::from("suspended"),
+                    TabState::Sleeping => String::from("sleeping"),
+                },
+                no_sleep: t.no_sleep,
             })
             .collect()
     }
