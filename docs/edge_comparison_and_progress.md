@@ -1,8 +1,8 @@
 # Lite Browser v0.1.0 — Complete Progress & Microsoft Edge Comparison Report / تقرير الإنجاز الكامل ومقارنة Microsoft Edge
 
-**Last Updated / آخر تحديث:** 2026-12-15 (`v0.1.0` — Steps 0–14 Complete)  
+**Last Updated / آخر تحديث:** 2026-12-15 (`6460fe7` — Phase A Visual Design + White-Screen Fix + Instant Wake & Speed Optimizations)  
 **Project Path / مسار المشروع:** `C:\Users\muhamde\.gemini\antigravity\scratch\lite-browser`  
-**Release Binary / الملف التنفيذي النهائي:** `target\release\lite-browser.exe` (**4.12 MB**, vs. `13.04 MB` debug)  
+**Release Binary / الملف التنفيذي النهائي:** `target\release\lite-browser.exe` (**4.14 MB** / `4,337,664` bytes; `v0.1.0` baseline was `4.12 MB`)  
 **Edge Version Tested / إصدار Edge المختبر:** `159.0.4402.55` (`msedge.exe`)  
 **WebView2 Runtime:** `158.0.4370.61`  
 
@@ -27,6 +27,9 @@
 | **Step 12 + Hardening** | Strict CSP on chrome UI, Rust-bound `tab_id` & `sender_uri` (`req.uri()`), `NavigationStarting` & `window.open` scheme guards, sensitive URL query redaction, `AreHostObjectsAllowed(false)`, `SECURITY.md` | مراجعة وتشديد الأمان: CSP صارمة، ربط `tab_id` و`sender_uri` من Rust، حظر المخططات الخطرة، تنقيح tokens من السجل، و`SECURITY.md` | `SECURITY.md`, `src/app.rs`, `src/ipc.rs`, `src/storage.rs`, `src/webview2_ext.rs` | `6882f78`, `b56b5c8` |
 | **Step 13** | `lite://settings` page with range validation, immediate apply, live stats, and Restore Defaults | صفحة `lite://settings` بتحقق من القيم وتطبيق فوري وإحصائيات حية وزر استعادة الافتراضي | `src/app.rs`, `src/ipc.rs` | `630945b` |
 | **Step 14** | `[profile.release]` (LTO + strip, **4.12 MB**), panic hook (`crash.log`), WebView2 Runtime error dialog, Windows GUI subsystem, `scripts/benchmark_20_tabs.ps1`, `CHANGELOG.md`, `v0.1.0` | التغليف والإصدار: `[profile.release]` (**4.12 MB**)، فحص WebView2، panic hook، سكربت القياس، `CHANGELOG.md`، ووسم `v0.1.0` | `Cargo.toml`, `src/main.rs`, `scripts/benchmark_20_tabs.ps1`, `CHANGELOG.md`, `README.md` | `v0.1.0` |
+| **Phase A** | Flat original **Lite** design (`ui/tokens.css`, `ui/style.css`, inline SVG sprite, Light & Dark modes, `system-ui`, `120ms` hover, 1px borders, 6–8px radius), incremental 20-tab DOM updates (`tabNodes` `Map`), Performance Mode (`performance_mode`) | المرحلة أ — التصميم الخفيف الأصلي بهوية **Lite** (`tokens.css` و`style.css` وsprite SVG مدمج، وضعان فاتح وداكن، خط النظام، انتقال `120ms`، بدون شفافية أو blur)، تحديث DOM تزايدي لـ 20 تبويب، ووضع «أداء» | `ui/tokens.css`, `ui/style.css`, `ui/index.html`, `ui/app.js`, `ui/newtab.html`, `src/settings.rs`, `src/ipc.rs` | `e945bfe` |
+| **Sleep/Wake Fix** | Fixed sleeping-tab white screen: `TabManager::switch_to` preserves `Sleeping` state until `wake_if_sleeping` creates `view`, Win32 `GCLP_HBRBACKGROUND` + `WebViewBuilder::with_background_color`, unified `newtab.html` theme tokens | إصلاح الشاشة البيضاء عند النوم/الاستيقاظ: الحفاظ على حالة `Sleeping` حتى تستيقظ، تلوين خلفية Win32 و`WebViewBuilder` حسب الثيم، وتوحيد ثيم `newtab.html` | `src/tab_manager.rs`, `src/webview2_ext.rs`, `src/app.rs`, `ui/newtab.html`, `ui/style.css` | `e29e841`, `c5004bc` |
+| **Speed & Instant Wake** | Removed `Waking:` overlay (`snapshot_view`) and PNG/JPEG snapshotting (`image` crate removed); sleeping tabs wake directly (`visible = true`), 50ms hover + `mousedown` pre-wake, `http://`/`https://` Adblock filters, zero-alloc whitelist hot path, `LitePageCache` for `lite://` pages, DNS prefetch enabled | إلغاء شاشة الانتظار `Waking` وإلغاء التقاط الصور ومكتبة `image`؛ إيقاظ فوري ومباشر (`visible = true`)، تجهيز مسبق خلال `50ms` وعند `mousedown`، قصر Adblock على `http/https` وتقليل التخصيصات، `LitePageCache`، وإتاحة DNS prefetch | `src/app.rs`, `src/adblock.rs`, `src/webview2_ext.rs`, `src/settings.rs`, `src/snapshot.rs`, `ui/app.js`, `Cargo.toml` | `6460fe7` |
 
 ---
 
@@ -40,6 +43,17 @@
 | **Final `--release` (`v0.1.0`, Adblock + Hardening, 13 tabs @ 45s) — Private WS** | **1089.0 MB** | **452.9 MB** | **-58.4%** (`-636.1 MB`) |
 | **Final `--release` (`v0.1.0`) — Private Bytes / Working Set** | **1587.2 / 2742.6 MB** | **636.3 / 998.9 MB** | **-59.9% / -63.6%** |
 | **Startup After 20-Tab Session Restore (`1 Live / 19 Sleep`) — Private WS** | — | **217.7 MB** | Low startup footprint |
+
+### 2b. Phase A & Speed Optimization RAM Progression / تطور استهلاك الرام خلال المرحلة أ والتحسينات
+
+| Scenario & Process / السيناريو والعملية | Pre-Redesign (`v0.1.0`) | After Phase A UI (`e945bfe`) | After Instant-Wake & Speed (`6460fe7`) | Total Change / التغير الكلي |
+| --- | ---: | ---: | ---: | ---: |
+| **1 Tab (`lite://newtab`) — `gpu-process` (PWS)** | 56.3 MB | 52.0 MB | **38.5 MB** | **-17.8 MB** |
+| **1 Tab (`lite://newtab`) — `renderers` (PWS)** | 26.3 MB *(UI: 15.1 MB)* | 26.3 MB *(UI: 14.0 MB)* | **24.6 MB** | **-1.7 MB** |
+| **1 Tab (`lite://newtab`) — Total `Private WS`** | 128.6 MB | 123.6 MB | **110.5 MB** | **-18.1 MB** |
+| **10 Tabs (`--demo-10-tabs`) — `gpu-process` (PWS)** | 91.1 MB | 82.4 MB | **81.6 MB** | **-9.5 MB** |
+| **10 Tabs (`--demo-10-tabs`) — `renderers` (PWS)** | 309.6 MB | 295.3 MB | **291.9 MB** | **-17.7 MB** |
+| **10 Tabs (`--demo-10-tabs`) — Total `Private WS`** | 477.5 MB | 454.0 MB | **449.5 MB** | **-28.0 MB** |
 
 ---
 
