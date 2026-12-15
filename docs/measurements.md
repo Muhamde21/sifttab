@@ -2,8 +2,7 @@
 
 | التاريخ | الخطوة | عدد التبويبات | Live/Susp/Sleep | الرئيسية MB | GPU MB | Renderers MB | المجموع MB | ملاحظات |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| | Step 0 | 1 | 1/0/0 | | | | | بانتظار التثبيت والقياس بعد `cargo run` |
-| | Step 0 | 2 | 2/0/0 | | | | | بانتظار القياس |
+| 2026-12-15 | Step 1 | 1 (+Chrome UI) | 1/0/0 | 3.8 (WS 20.5) | 111.7 (WS 123.7) | 92.9 (WS 175.2) | 266.3 Private (487.5 WS) | يشمل browser (33.3) وutility/crashpad (24.6) عبر WebContext مشترك (`LiteBrowser\UserData`) على `duckduckgo.com` |
 
 ## قياس زمن الرجوع
 

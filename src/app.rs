@@ -1,10 +1,9 @@
-use tao::{
-    event_loop::EventLoopProxy,
-    window::Window,
-};
+use std::path::PathBuf;
+
+use tao::{event_loop::EventLoopProxy, window::Window};
 use wry::{
     dpi::{LogicalPosition as WryPos, LogicalSize as WrySize, Position, Size},
-    Rect, WebView, WebViewBuilder,
+    Rect, WebContext, WebView, WebViewBuilder,
 };
 
 use crate::ipc::{normalize_address_input, PageToRust, RustToUi, UiToRust};
@@ -23,6 +22,7 @@ pub enum UserEvent {
 
 pub struct App {
     pub window: Window,
+    pub web_context: WebContext,
     pub chrome_view: WebView,
     pub tab_manager: TabManager,
     pub proxy: EventLoopProxy<UserEvent>,
@@ -34,21 +34,34 @@ impl App {
         let scale = window.scale_factor();
         let logical = size.to_logical::<u32>(scale);
 
+        let user_data_dir = resolve_user_data_dir();
+        log::info!(
+            "Using shared WebView2 user data dir: {}",
+            user_data_dir.display()
+        );
+        let mut web_context = WebContext::new(Some(user_data_dir));
+
         let chrome_html = build_chrome_html();
         let ui_proxy = proxy.clone();
 
-        let chrome_view = WebViewBuilder::new()
+        let chrome_view = WebViewBuilder::with_web_context(&mut web_context)
             .with_bounds(chrome_rect(logical.width))
             .with_html(chrome_html)
-            .with_ipc_handler(move |req| {
-                if let Ok(msg) = serde_json::from_str::<UiToRust>(req.body()) {
-                    let _ = ui_proxy.send_event(UserEvent::UiMessage(msg));
-                }
-            })
+            .with_ipc_handler(
+                move |req| match serde_json::from_str::<UiToRust>(req.body()) {
+                    Ok(msg) => {
+                        if let Err(err) = ui_proxy.send_event(UserEvent::UiMessage(msg)) {
+                            log::warn!("Failed to forward UI IPC event: {err}");
+                        }
+                    }
+                    Err(err) => log::warn!("Invalid UI IPC JSON: {err}"),
+                },
+            )
             .build_as_child(&window)?;
 
         let mut app = Self {
             window,
+            web_context,
             chrome_view,
             tab_manager: TabManager::new(),
             proxy,
@@ -121,18 +134,25 @@ impl App {
             "#
         );
 
-        let view = WebViewBuilder::new()
+        let view = WebViewBuilder::with_web_context(&mut self.web_context)
             .with_bounds(content_rect(logical.width, logical.height))
             .with_url(&target_url)
             .with_visible(activate)
             .with_initialization_script(&init_script)
-            .with_ipc_handler(move |req| {
-                if let Ok(msg) = serde_json::from_str::<PageToRust>(req.body()) {
-                    let _ = page_proxy.send_event(UserEvent::PageMessage(msg));
-                }
-            })
+            .with_ipc_handler(
+                move |req| match serde_json::from_str::<PageToRust>(req.body()) {
+                    Ok(msg) => {
+                        if let Err(err) = page_proxy.send_event(UserEvent::PageMessage(msg)) {
+                            log::warn!("Failed to forward page IPC event: {err}");
+                        }
+                    }
+                    Err(err) => log::warn!("Invalid page IPC JSON: {err}"),
+                },
+            )
             .with_new_window_req_handler(move |url| {
-                let _ = new_tab_proxy.send_event(UserEvent::OpenNewTab(url));
+                if let Err(err) = new_tab_proxy.send_event(UserEvent::OpenNewTab(url)) {
+                    log::warn!("Failed to open new tab from window.open: {err}");
+                }
                 false
             })
             .build_as_child(&self.window)?;
@@ -159,7 +179,11 @@ impl App {
             }
             UiToRust::Navigate { input } => {
                 let url = normalize_address_input(&input);
-                if let Some(active) = self.tab_manager.active_id.and_then(|id| self.tab_manager.get_mut(id)) {
+                if let Some(active) = self
+                    .tab_manager
+                    .active_id
+                    .and_then(|id| self.tab_manager.get_mut(id))
+                {
                     active.url = url.clone();
                     if let Some(view) = &active.view {
                         let _ = view.load_url(&url);
@@ -318,6 +342,15 @@ fn content_rect(width: u32, height: u32) -> Rect {
         position: Position::Logical(WryPos::new(0.0, CHROME_HEIGHT as f64)),
         size: Size::Logical(WrySize::new(width.max(1) as f64, content_h as f64)),
     }
+}
+
+fn resolve_user_data_dir() -> PathBuf {
+    if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+        return PathBuf::from(local_app_data)
+            .join("LiteBrowser")
+            .join("UserData");
+    }
+    std::env::temp_dir().join("lite-browser-userdata")
 }
 
 fn build_chrome_html() -> String {
