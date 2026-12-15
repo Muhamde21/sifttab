@@ -86,6 +86,7 @@ pub struct App {
     pub demo_suspend_triggered: bool,
     pub demo_sleep_20_after_secs: Option<u64>,
     pub demo_sleep_20_triggered: bool,
+    pub cli_theme: Option<String>,
 }
 
 impl App {
@@ -179,6 +180,7 @@ impl App {
             demo_suspend_triggered: false,
             demo_sleep_20_after_secs: None,
             demo_sleep_20_triggered: false,
+            cli_theme: None,
         };
 
         if !app.restore_session() {
@@ -295,7 +297,9 @@ impl App {
             .with_custom_protocol("lite".into(), move |_webview_id, req| {
                 let uri = req.uri().to_string();
                 let body = if uri.contains("newtab") {
-                    include_str!("../ui/newtab.html").as_bytes().to_vec()
+                    include_str!("../ui/newtab.html")
+                        .replace("/*__TOKENS__*/", include_str!("../ui/tokens.css"))
+                        .into_bytes()
                 } else if uri.contains("history") {
                     history_html.as_bytes().to_vec()
                 } else if uri.contains("bookmarks") {
@@ -367,7 +371,14 @@ impl App {
 
     pub fn handle_ui_message(&mut self, msg: UiToRust) {
         match msg {
-            UiToRust::Ready => self.sync_ui(),
+            UiToRust::Ready => {
+                if let Some(theme) = &self.cli_theme {
+                    let _ = self.chrome_view.evaluate_script(&format!(
+                        "window.__onRustMessage({{\"type\":\"set_theme\",\"theme\":\"{theme}\"}});"
+                    ));
+                }
+                self.sync_ui();
+            }
             UiToRust::NewTab { url } => {
                 let _ = self.create_tab(url, true);
             }
@@ -375,6 +386,7 @@ impl App {
                 self.close_tab_or_reopen(id);
             }
             UiToRust::SwitchTab { id } => {
+                self.capture_leaving_active_snapshot(id);
                 if self.tab_manager.switch_to(id) {
                     self.wake_if_sleeping(id);
                     self.session_dirty = true;
@@ -382,6 +394,7 @@ impl App {
                 }
             }
             UiToRust::SwitchTabNumber { num } => {
+                self.capture_leaving_active_snapshot(0);
                 if let Some(id) = self.tab_manager.switch_to_number(num) {
                     self.wake_if_sleeping(id);
                     self.session_dirty = true;
@@ -426,12 +439,14 @@ impl App {
                 }
             }
             UiToRust::NextTab => {
+                self.capture_leaving_active_snapshot(0);
                 if let Some(id) = self.tab_manager.next_tab() {
                     self.wake_if_sleeping(id);
                     self.sync_ui();
                 }
             }
             UiToRust::PrevTab => {
+                self.capture_leaving_active_snapshot(0);
                 if let Some(id) = self.tab_manager.prev_tab() {
                     self.wake_if_sleeping(id);
                     self.sync_ui();
@@ -581,6 +596,7 @@ impl App {
                 idle_suspend_secs,
                 adblock_enabled,
                 search_engine,
+                performance_mode,
             } => {
                 let is_settings_origin = sender_uri.starts_with("lite://settings")
                     && self.tab_manager.active_id == Some(tab_id);
@@ -593,6 +609,7 @@ impl App {
                     self.settings.idle_suspend_secs = idle_suspend_secs.clamp(15, 3600);
                     self.settings.adblock_enabled = adblock_enabled;
                     self.settings.search_engine = search_engine;
+                    self.settings.performance_mode = performance_mode;
                     *self.adblocker.enabled.borrow_mut() = adblock_enabled;
                     self.settings.save(&self.settings_path);
                     self.sync_ui();
@@ -665,6 +682,16 @@ impl App {
             self.save_session_now();
             self.sync_ui();
         }
+        if let Some(pos) = args.iter().position(|a| a == "--theme") {
+            if let Some(theme) = args.get(pos + 1) {
+                if theme == "dark" || theme == "light" {
+                    self.cli_theme = Some(theme.clone());
+                    let _ = self.chrome_view.evaluate_script(&format!(
+                        "window.__onRustMessage({{\"type\":\"set_theme\",\"theme\":\"{theme}\"}});"
+                    ));
+                }
+            }
+        }
         if let Some(pos) = args.iter().position(|a| a == "--suspend-after") {
             if let Some(secs_str) = args.get(pos + 1) {
                 if let Ok(secs) = secs_str.parse::<u64>() {
@@ -684,6 +711,7 @@ impl App {
     pub fn handle_memory_snapshot(&mut self, report: MemoryReport) {
         self.last_private_ws_mb = report.total_private_ws_mb;
         self.expire_stale_prewake();
+        self.finish_stale_waking_tabs();
         let heavy_warning = self.evaluate_budget_policy(&report);
 
         // Periodic 30s session save + debounced save when dirty.
@@ -965,16 +993,11 @@ impl App {
                     } catch (_) {}
                 })();"#;
             let _ = view.evaluate_script(extract_js);
-
-            if !sensitive && tab.state == TabState::Live && Some(id) == active_id {
-                let out_path = snapshot::snapshot_path(&self.cache_dir, id);
-                snapshot::capture_tab_snapshot(view, id, out_path, self.proxy.clone());
-                return;
-            }
         }
 
+        let snap_exists = !sensitive && snapshot::snapshot_path(&self.cache_dir, id).exists();
         tab.view = None;
-        tab.has_snapshot = false;
+        tab.has_snapshot = snap_exists;
         tab.sleeping_pending = false;
         tab.state = TabState::Sleeping;
         self.sync_ui();
@@ -989,15 +1012,14 @@ impl App {
             return;
         }
         if let Some(tab) = self.tab_manager.get_mut(tab_id) {
+            let was_pending_sleep = tab.sleeping_pending;
             tab.sleeping_pending = false;
-            if tab.no_sleep {
-                snapshot::remove_snapshot(&self.cache_dir, tab_id);
-                return;
-            }
-            tab.view = None;
             tab.has_snapshot = ok;
-            tab.state = TabState::Sleeping;
-            self.sync_ui();
+            if was_pending_sleep && !tab.no_sleep {
+                tab.view = None;
+                tab.state = TabState::Sleeping;
+                self.sync_ui();
+            }
         }
     }
 
@@ -1056,16 +1078,55 @@ impl App {
         }
     }
 
-    fn wake_if_sleeping(&mut self, id: u32) {
-        let (is_sleeping, is_prewaking, url, has_snapshot) = match self.tab_manager.get_mut(id) {
-            Some(t) => (
-                t.state == TabState::Sleeping,
-                t.prewaking,
-                t.url.clone(),
-                t.has_snapshot,
-            ),
-            None => return,
+    fn capture_leaving_active_snapshot(&mut self, next_id: u32) {
+        let Some(old_id) = self.tab_manager.active_id else {
+            return;
         };
+        if old_id == next_id {
+            return;
+        }
+        let Some(tab) = self.tab_manager.get_mut(old_id) else {
+            return;
+        };
+        if tab.state != TabState::Live || snapshot::is_sensitive_url(&tab.url) {
+            return;
+        }
+        if let Some(view) = &tab.view {
+            let out_path = snapshot::snapshot_path(&self.cache_dir, old_id);
+            snapshot::capture_tab_snapshot(view, old_id, out_path, self.proxy.clone());
+        }
+    }
+
+    fn finish_stale_waking_tabs(&mut self) {
+        let stale_ids: Vec<u32> = self
+            .tab_manager
+            .tabs
+            .iter()
+            .filter(|t| {
+                t.waking
+                    && t.waking_since
+                        .map(|s| s.elapsed().as_secs() >= 3)
+                        .unwrap_or(false)
+            })
+            .map(|t| t.id)
+            .collect();
+        for id in stale_ids {
+            self.finish_wake_tab(id);
+        }
+    }
+
+    fn wake_if_sleeping(&mut self, id: u32) {
+        let (is_sleeping, is_prewaking, url, title, has_snapshot) =
+            match self.tab_manager.get_mut(id) {
+                Some(t) => (
+                    t.state == TabState::Sleeping,
+                    t.prewaking,
+                    t.url.clone(),
+                    t.title.clone(),
+                    t.has_snapshot,
+                ),
+                None => return,
+            };
         if is_prewaking {
             self.prewake_tab = None;
             if let Some(tab) = self.tab_manager.get_mut(id) {
@@ -1084,9 +1145,7 @@ impl App {
             return;
         }
 
-        if has_snapshot {
-            self.show_snapshot_overlay(id);
-        }
+        self.show_snapshot_overlay(id, has_snapshot, &title, &url);
 
         match self.build_tab_webview(id, &url, false) {
             Ok(view) => {
@@ -1094,6 +1153,7 @@ impl App {
                     tab.view = Some(view);
                     tab.state = TabState::Live;
                     tab.waking = true;
+                    tab.waking_since = Some(Instant::now());
                 }
             }
             Err(err) => {
@@ -1102,17 +1162,22 @@ impl App {
         }
     }
 
-    fn show_snapshot_overlay(&mut self, tab_id: u32) {
+    fn show_snapshot_overlay(&mut self, tab_id: u32, has_snapshot: bool, title: &str, url: &str) {
         let snap_path = snapshot::snapshot_path(&self.cache_dir, tab_id);
-        let Ok(bytes) = fs::read(&snap_path) else {
-            return;
+        let html = if has_snapshot {
+            if let Ok(bytes) = fs::read(&snap_path) {
+                let b64 = base64_encode(&bytes);
+                format!(
+                    r#"<!DOCTYPE html><html><body style="margin:0;background:#16181d;display:flex;align-items:flex-start;justify-content:center;overflow:hidden;">
+                    <img src="data:image/jpeg;base64,{b64}" style="width:100%;height:auto;display:block;"/>
+                    </body></html>"#
+                )
+            } else {
+                render_waking_placeholder(title, url)
+            }
+        } else {
+            render_waking_placeholder(title, url)
         };
-        let b64 = base64_encode(&bytes);
-        let html = format!(
-            r#"<!DOCTYPE html><html><body style="margin:0;background:#1e2024;display:flex;align-items:flex-start;justify-content:center;overflow:hidden;">
-            <img src="data:image/jpeg;base64,{b64}" style="width:100%;height:auto;display:block;"/>
-            </body></html>"#
-        );
         let logical = self
             .window
             .inner_size()
@@ -1166,6 +1231,7 @@ impl App {
             let _ = view.set_visible(is_active);
         }
         tab.waking = false;
+        tab.waking_since = None;
         tab.has_snapshot = false;
         if is_active {
             self.snapshot_view = None;
@@ -1390,6 +1456,7 @@ impl App {
             active_blocked,
             active_whitelisted,
             active_bookmarked,
+            performance_mode: self.settings.performance_mode,
         };
         if let Ok(json) = serde_json::to_string(&payload) {
             let _ = self
@@ -1473,6 +1540,7 @@ button.sec{{background:#3d4048;}}
 </div>
 <div class='card'>
   <h3>Privacy &amp; General</h3>
+  <label>Performance Mode (no animations) <input id='perf' type='checkbox' {} style='width:auto'></label>
   <label>Adblock Enabled <input id='adblock' type='checkbox' {} style='width:auto'></label>
   <label>Search Engine <select id='engine'>
     <option value='duckduckgo'>DuckDuckGo</option>
@@ -1496,7 +1564,8 @@ function save() {{
     max_suspended: +document.getElementById('max_susp').value,
     idle_suspend_secs: +document.getElementById('idle').value,
     adblock_enabled: document.getElementById('adblock').checked,
-    search_engine: document.getElementById('engine').value
+    search_engine: document.getElementById('engine').value,
+    performance_mode: document.getElementById('perf').checked
   }}));
   document.getElementById('msg').textContent = 'Saved!';
 }}
@@ -1511,6 +1580,7 @@ function reset() {{
         s.max_live,
         s.max_suspended,
         s.idle_suspend_secs,
+        if s.performance_mode { "checked" } else { "" },
         if s.adblock_enabled { "checked" } else { "" },
         s.search_engine
     )
@@ -1560,10 +1630,25 @@ fn escape_html(s: &str) -> String {
         .replace('\'', "&#39;")
 }
 
+fn render_waking_placeholder(title: &str, url: &str) -> String {
+    let t = escape_html(title);
+    let u = escape_html(url);
+    format!(
+        r#"<!DOCTYPE html><html><head><meta charset='utf-8'><style>
+        body{{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;
+        font-family:system-ui,'Segoe UI',sans-serif;background:#16181d;color:#eef1f6;padding:24px;text-align:center;}}
+        @media(prefers-color-scheme:light){{body{{background:#eef1f5;color:#181b20;}}}}
+        .t{{font-size:16px;font-weight:600;margin-bottom:6px;}} .u{{font-size:12px;opacity:.7;word-break:break-all;max-width:520px;}}
+        </style></head><body><div class='t'>Waking: {t}</div><div class='u'>{u}</div></body></html>"#
+    )
+}
+
 fn build_chrome_html() -> String {
     let html = include_str!("../ui/index.html");
+    let tokens = include_str!("../ui/tokens.css");
     let css = include_str!("../ui/style.css");
     let js = include_str!("../ui/app.js");
-    html.replace("/*__STYLE__*/", css)
+    html.replace("/*__TOKENS__*/", tokens)
+        .replace("/*__STYLE__*/", css)
         .replace("/*__SCRIPT__*/", js)
 }

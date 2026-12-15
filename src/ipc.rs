@@ -60,6 +60,7 @@ pub enum PageToRust {
         idle_suspend_secs: u64,
         adblock_enabled: bool,
         search_engine: String,
+        performance_mode: bool,
     },
     ResetSettings,
 }
@@ -74,6 +75,7 @@ pub enum RustToUi {
         active_blocked: u32,
         active_whitelisted: bool,
         active_bookmarked: bool,
+        performance_mode: bool,
     },
     FocusAddressBar,
     MemoryUpdate {

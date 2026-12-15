@@ -5,25 +5,20 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>New Tab</title>
   <style>
-    :root {
-      --bg: #f6f8fb;
-      --card: #ffffff;
-      --text: #1b1d21;
-      --muted: #5a606b;
-      --border: #d8dde6;
-      --accent: #0067c0;
-    }
+    /*__TOKENS__*/
+    * { box-sizing: border-box; margin: 0; padding: 0; }
     @media (prefers-color-scheme: dark) {
       :root {
-        --bg: #1e2024;
-        --card: #2b2d32;
-        --text: #f2f4f8;
-        --muted: #a0a6b2;
-        --border: #3d4048;
-        --accent: #4cc2ff;
+        --bg: #16181d;
+        --surface: #21242b;
+        --surface-input: #181a20;
+        --border: #323743;
+        --fg: #eef1f6;
+        --muted: #9aa3b2;
+        --accent: #2dd4bf;
+        --accent-fg: #0b1413;
       }
     }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
       min-height: 100vh;
       display: flex;
@@ -31,60 +26,71 @@
       align-items: center;
       justify-content: center;
       background: var(--bg);
-      color: var(--text);
-      font-family: "Segoe UI", system-ui, sans-serif;
-      padding: 24px;
+      color: var(--fg);
+      font-family: var(--font-sans);
+      padding: var(--sp-4);
     }
-    .logo {
-      font-size: 30px;
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: var(--sp-2);
+      font-size: 28px;
       font-weight: 600;
-      letter-spacing: -0.5px;
-      margin-bottom: 20px;
+      letter-spacing: -0.4px;
+      margin-bottom: var(--sp-4);
       color: var(--accent);
     }
     .search-box {
       width: 100%;
-      max-width: 560px;
+      max-width: 540px;
       display: flex;
-      gap: 8px;
+      gap: var(--sp-2);
     }
     input {
       flex: 1;
-      height: 44px;
-      padding: 0 18px;
-      border-radius: 22px;
+      height: 40px;
+      padding: 0 var(--sp-3);
+      border-radius: var(--radius-md);
       border: 1px solid var(--border);
-      background: var(--card);
-      color: var(--text);
-      font-size: 15px;
+      background: var(--surface);
+      color: var(--fg);
+      font-family: var(--font-sans);
+      font-size: 14px;
       outline: none;
     }
     input:focus { border-color: var(--accent); }
     button {
-      height: 44px;
-      padding: 0 20px;
-      border-radius: 22px;
-      border: none;
+      height: 40px;
+      padding: 0 var(--sp-4);
+      border-radius: var(--radius-md);
+      border: 1px solid var(--accent);
       background: var(--accent);
-      color: #ffffff;
+      color: var(--accent-fg);
+      font-family: var(--font-sans);
       font-size: 14px;
-      font-weight: 500;
+      font-weight: 600;
       cursor: pointer;
     }
     .hint {
-      margin-top: 14px;
+      margin-top: var(--sp-3);
       font-size: 12px;
       color: var(--muted);
     }
   </style>
 </head>
 <body>
-  <div class="logo">Lite</div>
+  <div class="brand">
+    <svg width="24" height="24" viewBox="0 0 16 16">
+      <rect x="2" y="2" width="12" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/>
+      <path d="M5.5 5v6h5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <span>Lite</span>
+  </div>
   <form class="search-box" id="f">
-    <input id="q" type="text" placeholder="Search with DuckDuckGo or enter URL..." autofocus autocomplete="off" />
+    <input id="q" type="text" placeholder="Search or enter web address..." autofocus autocomplete="off" />
     <button type="submit">Go</button>
   </form>
-  <p class="hint">Ctrl+T New Tab &middot; Ctrl+W Close &middot; Ctrl+L Address Bar</p>
+  <p class="hint">Ctrl+T New Tab &middot; Ctrl+W Close &middot; Ctrl+L Address Bar &middot; Ctrl+D Bookmark</p>
   <script>
     document.getElementById("f").addEventListener("submit", function (e) {
       e.preventDefault();

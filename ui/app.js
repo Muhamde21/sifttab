@@ -7,85 +7,28 @@
   const addressForm = document.getElementById("address-form");
   const addressInput = document.getElementById("address-input");
   const secIcon = document.getElementById("sec-icon");
+  const secIconUse = document.getElementById("sec-icon-use");
   const starBtn = document.getElementById("star-btn");
+  const starIconUse = document.getElementById("star-icon-use");
   const findBar = document.getElementById("find-bar");
   const findInput = document.getElementById("find-input");
   const findClose = document.getElementById("find-close");
   const suggestionsEl = document.getElementById("suggestions");
   const adblockBadge = document.getElementById("adblock-badge");
+  const adblockText = document.getElementById("adblock-text");
   const ramBadge = document.getElementById("ram-badge");
   const heavyBadge = document.getElementById("heavy-badge");
+  const settingsBtn = document.getElementById("settings-btn");
   const themeBtn = document.getElementById("theme-btn");
 
   const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
   document.documentElement.dataset.theme = prefersDark ? "dark" : "light";
 
+  // Incremental DOM map: keyed by tab.id so 20-tab updates never rebuild the full tab bar.
+  const tabNodes = new Map();
+
   function send(msg) {
     window.ipc.postMessage(JSON.stringify(msg));
-  }
-
-  function renderTabs(tabs) {
-    tabsContainer.innerHTML = "";
-    for (const tab of tabs) {
-      const el = document.createElement("div");
-      const stateClass = tab.state === "suspended" ? " suspended" : (tab.state === "sleeping" ? " sleeping" : "");
-      el.className = "tab" + (tab.active ? " active" : "") + stateClass;
-      el.title = (tab.title || tab.url) +
-        (tab.state === "suspended" ? " [Suspended]" : (tab.state === "sleeping" ? " [Sleeping]" : "")) +
-        (tab.no_sleep ? " [Audio/Protected]" : "");
-      el.setAttribute("role", "tab");
-      el.setAttribute("aria-selected", tab.active ? "true" : "false");
-
-      if (tab.favicon) {
-        const img = document.createElement("img");
-        img.className = "tab-favicon";
-        img.src = tab.favicon;
-        img.onerror = () => img.replaceWith(makeFallbackIcon());
-        el.appendChild(img);
-      } else {
-        el.appendChild(makeFallbackIcon());
-      }
-
-      const stateDot = document.createElement("span");
-      stateDot.className = "tab-state-dot " + (tab.state || "live");
-      el.appendChild(stateDot);
-
-      const title = document.createElement("span");
-      title.className = "tab-title";
-      title.textContent = tab.title || "New Tab";
-      el.appendChild(title);
-
-      const close = document.createElement("button");
-      close.className = "tab-close";
-      close.textContent = "×";
-      close.title = "Close Tab (Ctrl+W)";
-      close.addEventListener("click", (e) => {
-        e.stopPropagation();
-        send({ type: "close_tab", id: tab.id });
-      });
-      el.appendChild(close);
-
-      el.addEventListener("click", () => {
-        send({ type: "switch_tab", id: tab.id });
-      });
-
-      let hoverTimer = null;
-      el.addEventListener("mouseenter", () => {
-        if (tab.state === "sleeping") {
-          hoverTimer = setTimeout(() => {
-            send({ type: "prewake_hover", id: tab.id });
-          }, 150);
-        }
-      });
-      el.addEventListener("mouseleave", () => {
-        if (hoverTimer) {
-          clearTimeout(hoverTimer);
-          hoverTimer = null;
-        }
-      });
-
-      tabsContainer.appendChild(el);
-    }
   }
 
   function makeFallbackIcon() {
@@ -94,18 +37,149 @@
     return dot;
   }
 
+  function createTabNode(tab) {
+    const el = document.createElement("div");
+    el.dataset.id = String(tab.id);
+    el.setAttribute("role", "tab");
+
+    const stateDot = document.createElement("span");
+    el.appendChild(stateDot);
+
+    const iconSlot = makeFallbackIcon();
+    el.appendChild(iconSlot);
+
+    const title = document.createElement("span");
+    title.className = "tab-title";
+    el.appendChild(title);
+
+    const close = document.createElement("button");
+    close.className = "tab-close";
+    close.title = "Close Tab (Ctrl+W)";
+    close.innerHTML = '<svg width="11" height="11"><use href="#i-close"/></svg>';
+    close.addEventListener("click", (e) => {
+      e.stopPropagation();
+      send({ type: "close_tab", id: tab.id });
+    });
+    el.appendChild(close);
+
+    el.addEventListener("click", () => {
+      send({ type: "switch_tab", id: tab.id });
+    });
+
+    let hoverTimer = null;
+    el.addEventListener("mouseenter", () => {
+      if (el.dataset.state === "sleeping") {
+        hoverTimer = setTimeout(() => {
+          send({ type: "prewake_hover", id: tab.id });
+        }, 150);
+      }
+    });
+    el.addEventListener("mouseleave", () => {
+      if (hoverTimer) {
+        clearTimeout(hoverTimer);
+        hoverTimer = null;
+      }
+    });
+
+    return { el, stateDot, iconSlot, title, lastFavicon: null };
+  }
+
+  function updateTabNode(rec, tab) {
+    const state = tab.state || "live";
+    rec.el.dataset.state = state;
+
+    const nextClass =
+      "tab" +
+      (tab.active ? " active" : "") +
+      (state === "suspended" ? " suspended" : state === "sleeping" ? " sleeping" : "");
+    if (rec.el.className !== nextClass) {
+      rec.el.className = nextClass;
+    }
+    const nextSel = tab.active ? "true" : "false";
+    if (rec.el.getAttribute("aria-selected") !== nextSel) {
+      rec.el.setAttribute("aria-selected", nextSel);
+    }
+
+    const nextDotClass = "tab-state-dot " + state;
+    if (rec.stateDot.className !== nextDotClass) {
+      rec.stateDot.className = nextDotClass;
+    }
+
+    const nextTitle = tab.title || "New Tab";
+    if (rec.title.textContent !== nextTitle) {
+      rec.title.textContent = nextTitle;
+    }
+
+    const nextTooltip =
+      (tab.title || tab.url) +
+      (state === "suspended" ? " [Suspended]" : state === "sleeping" ? " [Sleeping]" : "") +
+      (tab.no_sleep ? " [Audio/Protected]" : "");
+    if (rec.el.title !== nextTooltip) {
+      rec.el.title = nextTooltip;
+    }
+
+    if (rec.lastFavicon !== (tab.favicon || null)) {
+      rec.lastFavicon = tab.favicon || null;
+      if (tab.favicon) {
+        const img = document.createElement("img");
+        img.className = "tab-favicon";
+        img.src = tab.favicon;
+        img.onerror = () => {
+          const fb = makeFallbackIcon();
+          img.replaceWith(fb);
+          rec.iconSlot = fb;
+        };
+        rec.iconSlot.replaceWith(img);
+        rec.iconSlot = img;
+      } else if (!rec.iconSlot.classList.contains("tab-favicon-fallback")) {
+        const fb = makeFallbackIcon();
+        rec.iconSlot.replaceWith(fb);
+        rec.iconSlot = fb;
+      }
+    }
+  }
+
+  function syncTabsIncremental(tabs) {
+    const incomingIds = new Set(tabs.map((t) => t.id));
+    for (const [id, rec] of tabNodes.entries()) {
+      if (!incomingIds.has(id)) {
+        rec.el.remove();
+        tabNodes.delete(id);
+      }
+    }
+    for (let i = 0; i < tabs.length; i++) {
+      const tab = tabs[i];
+      let rec = tabNodes.get(tab.id);
+      if (!rec) {
+        rec = createTabNode(tab);
+        tabNodes.set(tab.id, rec);
+      }
+      updateTabNode(rec, tab);
+      const currentAtIndex = tabsContainer.children[i];
+      if (currentAtIndex !== rec.el) {
+        tabsContainer.insertBefore(rec.el, currentAtIndex || null);
+      }
+    }
+  }
+
   window.__onRustMessage = function (msg) {
     if (msg.type === "sync_state") {
-      renderTabs(msg.tabs || []);
+      document.documentElement.dataset.perf = msg.performance_mode ? "on" : "off";
+      syncTabsIncremental(msg.tabs || []);
       if (document.activeElement !== addressInput) {
         addressInput.value = msg.active_url || "";
       }
       const blocked = msg.active_blocked || 0;
-      adblockBadge.textContent = msg.active_whitelisted ? "Adblock: Off" : ("Blocked: " + blocked);
+      adblockText.textContent = msg.active_whitelisted ? "Off" : String(blocked);
       adblockBadge.classList.toggle("whitelisted", !!msg.active_whitelisted);
-      starBtn.textContent = msg.active_bookmarked ? "★" : "☆";
+
+      starBtn.classList.toggle("bookmarked", !!msg.active_bookmarked);
+      starIconUse.setAttribute("href", msg.active_bookmarked ? "#i-star-fill" : "#i-star");
+
       const u = msg.active_url || "";
-      secIcon.textContent = u.startsWith("https://") ? "🔒" : (u.startsWith("http://") ? "⚠" : "•");
+      const isHttp = u.startsWith("http://");
+      secIcon.classList.toggle("warn", isHttp);
+      secIconUse.setAttribute("href", isHttp ? "#i-warn" : "#i-lock");
     } else if (msg.type === "suggestions") {
       suggestionsEl.innerHTML = "";
       const items = msg.items || [];
@@ -135,6 +209,8 @@
         "Main: " + r.main_private_ws_mb + " MB | Browser: " + r.browser_private_ws_mb + " MB\n" +
         "GPU: " + r.gpu_private_ws_mb + " MB | Renderers (" + r.renderer_count + "): " + r.renderers_private_ws_mb + " MB\n" +
         "Utility/Crashpad: " + r.utility_private_ws_mb + " MB | Processes: " + r.process_count;
+    } else if (msg.type === "set_theme" && msg.theme) {
+      document.documentElement.dataset.theme = msg.theme;
     }
   };
 
@@ -144,6 +220,7 @@
   reloadBtn.addEventListener("click", () => send({ type: "reload" }));
   adblockBadge.addEventListener("click", () => send({ type: "toggle_whitelist" }));
   starBtn.addEventListener("click", () => send({ type: "toggle_bookmark" }));
+  settingsBtn.addEventListener("click", () => send({ type: "new_tab", url: "lite://settings" }));
   addressInput.addEventListener("input", () => send({ type: "address_query", query: addressInput.value }));
   addressInput.addEventListener("blur", () => setTimeout(() => { suggestionsEl.hidden = true; }, 120));
   findInput.addEventListener("keydown", (e) => {
@@ -179,7 +256,6 @@
       send({ type: "reopen_closed" });
     } else if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === "w") {
       e.preventDefault();
-      // Active tab close handled via shortcut or click
       const active = tabsContainer.querySelector(".tab.active");
       if (active) active.querySelector(".tab-close").click();
     } else if (e.ctrlKey && !e.shiftKey && e.key === "Tab") {
