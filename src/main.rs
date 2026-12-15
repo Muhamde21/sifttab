@@ -1,6 +1,7 @@
 mod app;
 mod ipc;
 mod memory_monitor;
+mod settings;
 mod snapshot;
 mod tab;
 mod tab_manager;

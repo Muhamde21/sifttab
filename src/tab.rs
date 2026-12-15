@@ -26,6 +26,7 @@ pub struct Tab {
     pub form_state_json: Option<String>,
     pub has_snapshot: bool,
     pub waking: bool,
+    pub sleeping_pending: bool,
     pub view: Option<WebView>,
 }
 
@@ -44,6 +45,7 @@ impl Tab {
             form_state_json: None,
             has_snapshot: false,
             waking: false,
+            sleeping_pending: false,
             view,
         }
     }

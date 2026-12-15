@@ -1,8 +1,9 @@
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use tao::{event_loop::EventLoopProxy, window::Window};
 use wry::{
@@ -13,6 +14,7 @@ use wry::{
 
 use crate::ipc::{normalize_address_input, PageToRust, RustToUi, UiToRust};
 use crate::memory_monitor::{self, MemoryReport};
+use crate::settings::Settings;
 use crate::snapshot;
 use crate::tab::{Tab, TabState};
 use crate::tab_manager::TabManager;
@@ -20,9 +22,6 @@ use crate::webview2_ext::{self, MemoryTarget};
 
 pub const CHROME_HEIGHT: u32 = 82;
 const DEFAULT_HOME_URL: &str = "lite://newtab";
-const IDLE_SUSPEND_SECS: u64 = 120;
-const MAX_SUSPENDED: usize = 5;
-const PRIVATE_BYTES_GUARD_MB: f64 = 1536.0;
 
 #[derive(Debug)]
 pub enum UserEvent {
@@ -44,6 +43,9 @@ pub struct App {
     pub proxy: EventLoopProxy<UserEvent>,
     pub tab_count: Arc<AtomicUsize>,
     pub cache_dir: PathBuf,
+    pub policy_log_path: PathBuf,
+    pub settings: Settings,
+    pub policy_cooldown: u8,
     pub started_at: Instant,
     pub demo_suspend_after_secs: Option<u64>,
     pub demo_suspend_triggered: bool,
@@ -84,9 +86,11 @@ impl App {
 
         let tab_count = Arc::new(AtomicUsize::new(0));
         let data_root = resolve_data_root();
+        let settings = Settings::load_or_create(&data_root.join("settings.json"));
         let cache_dir = data_root.join("cache");
         snapshot::cleanup_all_snapshots(&cache_dir);
         let csv_path = data_root.join("memory_log.csv");
+        let policy_log_path = data_root.join("policy_log.txt");
         memory_monitor::start_monitor(proxy.clone(), Arc::clone(&tab_count), csv_path);
 
         let mut app = Self {
@@ -98,6 +102,9 @@ impl App {
             proxy,
             tab_count,
             cache_dir,
+            policy_log_path,
+            settings,
+            policy_cooldown: 0,
             started_at: Instant::now(),
             demo_suspend_after_secs: None,
             demo_suspend_triggered: false,
@@ -455,18 +462,24 @@ impl App {
     }
 
     pub fn handle_memory_snapshot(&mut self, report: MemoryReport) {
-        let total_private_bytes = report.total_private_mb;
-        if let Ok(json) = serde_json::to_string(&RustToUi::MemoryUpdate { report }) {
+        let heavy_warning = self.evaluate_budget_policy(&report);
+
+        if let Ok(json) = serde_json::to_string(&RustToUi::MemoryUpdate {
+            report,
+            heavy_warning,
+        }) {
             let _ = self
                 .chrome_view
                 .evaluate_script(&format!("window.__onRustMessage({json});"));
         }
+    }
 
+    fn evaluate_budget_policy(&mut self, report: &MemoryReport) -> bool {
         if let Some(after) = self.demo_sleep_20_after_secs {
             if !self.demo_sleep_20_triggered && self.started_at.elapsed().as_secs() >= after {
                 self.demo_sleep_20_triggered = true;
                 self.apply_three_tier_demo();
-                return;
+                return false;
             }
         }
 
@@ -489,26 +502,62 @@ impl App {
                 for id in candidates {
                     self.suspend_tab(id);
                 }
-                return;
+                return false;
             }
         }
 
-        // Secondary guard: if Private Bytes exceeds 1.5GB, sleep an eligible tab immediately.
-        if total_private_bytes > PRIVATE_BYTES_GUARD_MB {
-            if let Some(id) = self.oldest_sleep_candidate() {
-                log::warn!(
-                    "Private Bytes guard triggered ({total_private_bytes:.1} MB > {PRIVATE_BYTES_GUARD_MB} MB); sleeping tab {id}"
-                );
-                self.sleep_tab(id);
-                return;
-            }
+        if self.policy_cooldown > 0 {
+            self.policy_cooldown -= 1;
         }
 
+        let pws = report.total_private_ws_mb;
+        let pb = report.total_private_mb;
+
+        if pws > self.settings.hard_limit_mb || pb > self.settings.private_bytes_guard_mb {
+            let mut slept = 0usize;
+            for _ in 0..2 {
+                if let Some(id) = self.oldest_sleep_candidate() {
+                    let reason = if pb > self.settings.private_bytes_guard_mb {
+                        "HARD_LIMIT/PrivateBytesGuard"
+                    } else {
+                        "HARD_LIMIT/PrivateWS"
+                    };
+                    self.log_policy(report, id, "sleep", reason);
+                    self.sleep_tab(id);
+                    slept += 1;
+                }
+            }
+            if slept > 0 {
+                self.policy_cooldown = 1;
+                return false;
+            }
+            return pws > self.settings.hard_limit_mb;
+        }
+
+        if pws > self.settings.soft_limit_mb {
+            if self.policy_cooldown == 0 {
+                if let Some(id) = self.oldest_demotable_live() {
+                    self.log_policy(report, id, "suspend", "SOFT_LIMIT/PrivateWS");
+                    self.suspend_tab(id);
+                    self.policy_cooldown = 2;
+                } else if let Some(id) = self.oldest_suspended_candidate() {
+                    self.log_policy(report, id, "sleep", "SOFT_LIMIT/NoLiveToSuspend");
+                    self.sleep_tab(id);
+                    self.policy_cooldown = 2;
+                }
+            }
+            return false;
+        }
+
+        // Hysteresis: only run normal idle checks; never proactively wake above resume_below_mb.
+        let _ = self.settings.resume_below_mb;
         self.run_idle_policy();
+        false
     }
 
     fn apply_three_tier_demo(&mut self) {
-        // Keep active + previous Live (2), suspend 5, sleep the rest (13).
+        // Keep active + previous Live (2), suspend up to max_suspended, sleep the rest.
+        let max_susp = self.settings.max_suspended;
         let eligible: Vec<u32> = self
             .tab_manager
             .tabs
@@ -522,7 +571,7 @@ impl App {
             .collect();
 
         for (idx, id) in eligible.into_iter().enumerate() {
-            if idx < MAX_SUSPENDED {
+            if idx < max_susp {
                 self.suspend_tab(id);
             } else {
                 self.sleep_tab(id);
@@ -531,6 +580,9 @@ impl App {
     }
 
     fn run_idle_policy(&mut self) {
+        let max_susp = self.settings.max_suspended;
+        let idle_secs = self.settings.idle_suspend_secs;
+
         let suspended_ids: Vec<u32> = self
             .tab_manager
             .tabs
@@ -539,15 +591,8 @@ impl App {
             .map(|t| t.id)
             .collect();
 
-        if suspended_ids.len() > MAX_SUSPENDED {
-            if let Some(oldest_susp) = self
-                .tab_manager
-                .tabs
-                .iter()
-                .filter(|t| t.state == TabState::Suspended && !t.no_sleep)
-                .min_by_key(|t| t.last_active)
-                .map(|t| t.id)
-            {
+        if suspended_ids.len() > max_susp {
+            if let Some(oldest_susp) = self.oldest_suspended_candidate() {
                 self.sleep_tab(oldest_susp);
                 return;
             }
@@ -562,13 +607,14 @@ impl App {
                     && Some(t.id) != self.tab_manager.previous_id
                     && t.state == TabState::Live
                     && !t.no_sleep
-                    && t.last_active.elapsed().as_secs() >= IDLE_SUSPEND_SECS
+                    && !t.sleeping_pending
+                    && t.last_active.elapsed().as_secs() >= idle_secs
             })
             .min_by_key(|t| t.last_active)
             .map(|t| t.id);
 
         if let Some(id) = idle_live {
-            if suspended_ids.len() >= MAX_SUSPENDED {
+            if suspended_ids.len() >= max_susp {
                 self.sleep_tab(id);
             } else {
                 self.suspend_tab(id);
@@ -576,18 +622,62 @@ impl App {
         }
     }
 
-    fn oldest_sleep_candidate(&self) -> Option<u32> {
+    fn oldest_demotable_live(&self) -> Option<u32> {
         self.tab_manager
             .tabs
             .iter()
             .filter(|t| {
                 Some(t.id) != self.tab_manager.active_id
                     && Some(t.id) != self.tab_manager.previous_id
-                    && t.state != TabState::Sleeping
+                    && t.state == TabState::Live
                     && !t.no_sleep
+                    && !t.sleeping_pending
             })
             .min_by_key(|t| t.last_active)
             .map(|t| t.id)
+    }
+
+    fn oldest_suspended_candidate(&self) -> Option<u32> {
+        self.tab_manager
+            .tabs
+            .iter()
+            .filter(|t| {
+                Some(t.id) != self.tab_manager.active_id
+                    && Some(t.id) != self.tab_manager.previous_id
+                    && t.state == TabState::Suspended
+                    && !t.no_sleep
+                    && !t.sleeping_pending
+            })
+            .min_by_key(|t| t.last_active)
+            .map(|t| t.id)
+    }
+
+    fn oldest_sleep_candidate(&self) -> Option<u32> {
+        self.oldest_suspended_candidate()
+            .or_else(|| self.oldest_demotable_live())
+    }
+
+    fn log_policy(&self, report: &MemoryReport, tab_id: u32, action: &str, reason: &str) {
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        log::info!(
+            "Policy [{reason}] -> {action} tab {tab_id} (PWS={:.1}MB, PB={:.1}MB)",
+            report.total_private_ws_mb,
+            report.total_private_mb
+        );
+        if let Ok(mut f) = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.policy_log_path)
+        {
+            let _ = writeln!(
+                f,
+                "{ts} | PWS={:.1}MB | PB={:.1}MB | tab={tab_id} | action={action} | reason={reason}",
+                report.total_private_ws_mb, report.total_private_mb
+            );
+        }
     }
 
     fn suspend_tab(&mut self, id: u32) {
@@ -620,9 +710,11 @@ impl App {
             || Some(id) == previous_id
             || tab.no_sleep
             || tab.state == TabState::Sleeping
+            || tab.sleeping_pending
         {
             return;
         }
+        tab.sleeping_pending = true;
 
         let sensitive = snapshot::is_sensitive_url(&tab.url);
         if let Some(view) = &tab.view {
@@ -648,7 +740,7 @@ impl App {
             );
             let _ = view.evaluate_script(&extract_js);
 
-            if !sensitive && tab.state == TabState::Live {
+            if !sensitive && tab.state == TabState::Live && Some(id) == active_id {
                 let out_path = snapshot::snapshot_path(&self.cache_dir, id);
                 snapshot::capture_tab_snapshot(view, id, out_path, self.proxy.clone());
                 return;
@@ -657,16 +749,21 @@ impl App {
 
         tab.view = None;
         tab.has_snapshot = false;
+        tab.sleeping_pending = false;
         tab.state = TabState::Sleeping;
         self.sync_ui();
     }
 
     pub fn handle_snapshot_captured(&mut self, tab_id: u32, ok: bool) {
         if self.tab_manager.active_id == Some(tab_id) {
+            if let Some(tab) = self.tab_manager.get_mut(tab_id) {
+                tab.sleeping_pending = false;
+            }
             snapshot::remove_snapshot(&self.cache_dir, tab_id);
             return;
         }
         if let Some(tab) = self.tab_manager.get_mut(tab_id) {
+            tab.sleeping_pending = false;
             if tab.no_sleep {
                 snapshot::remove_snapshot(&self.cache_dir, tab_id);
                 return;

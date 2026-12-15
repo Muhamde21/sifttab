@@ -59,6 +59,7 @@ pub enum RustToUi {
     FocusAddressBar,
     MemoryUpdate {
         report: MemoryReport,
+        heavy_warning: bool,
     },
 }
 

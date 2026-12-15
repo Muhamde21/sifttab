@@ -1,0 +1,56 @@
+use std::fs;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub budget_mb: f64,
+    pub soft_limit_mb: f64,
+    pub hard_limit_mb: f64,
+    pub resume_below_mb: f64,
+    pub private_bytes_guard_mb: f64,
+    pub max_live: usize,
+    pub max_suspended: usize,
+    pub idle_suspend_secs: u64,
+    pub policy_tick_secs: u64,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            budget_mb: 500.0,
+            soft_limit_mb: 430.0,
+            hard_limit_mb: 480.0,
+            resume_below_mb: 350.0,
+            private_bytes_guard_mb: 1536.0,
+            max_live: 2,
+            max_suspended: 5,
+            idle_suspend_secs: 120,
+            policy_tick_secs: 2,
+        }
+    }
+}
+
+impl Settings {
+    pub fn load_or_create(path: &Path) -> Self {
+        if let Ok(raw) = fs::read_to_string(path) {
+            if let Ok(parsed) = serde_json::from_str::<Settings>(&raw) {
+                return parsed;
+            }
+            log::warn!(
+                "Invalid settings.json at {}; using defaults",
+                path.display()
+            );
+        }
+        let defaults = Self::default();
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Ok(json) = serde_json::to_string_pretty(&defaults) {
+            let _ = fs::write(path, json);
+        }
+        defaults
+    }
+}

@@ -7,6 +7,7 @@
   const addressForm = document.getElementById("address-form");
   const addressInput = document.getElementById("address-input");
   const ramBadge = document.getElementById("ram-badge");
+  const heavyBadge = document.getElementById("heavy-badge");
   const themeBtn = document.getElementById("theme-btn");
 
   const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
@@ -37,6 +38,10 @@
       } else {
         el.appendChild(makeFallbackIcon());
       }
+
+      const stateDot = document.createElement("span");
+      stateDot.className = "tab-state-dot " + (tab.state || "live");
+      el.appendChild(stateDot);
 
       const title = document.createElement("span");
       title.className = "tab-title";
@@ -78,6 +83,7 @@
       addressInput.select();
     } else if (msg.type === "memory_update" && msg.report) {
       const r = msg.report;
+      heavyBadge.hidden = !msg.heavy_warning;
       ramBadge.textContent = "RAM: " + Math.round(r.total_private_ws_mb) + " MB";
       ramBadge.title =
         "Private WS (Task Manager): " + r.total_private_ws_mb + " MB\n" +
