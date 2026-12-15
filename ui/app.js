@@ -62,6 +62,21 @@
         send({ type: "switch_tab", id: tab.id });
       });
 
+      let hoverTimer = null;
+      el.addEventListener("mouseenter", () => {
+        if (tab.state === "sleeping") {
+          hoverTimer = setTimeout(() => {
+            send({ type: "prewake_hover", id: tab.id });
+          }, 150);
+        }
+      });
+      el.addEventListener("mouseleave", () => {
+        if (hoverTimer) {
+          clearTimeout(hoverTimer);
+          hoverTimer = null;
+        }
+      });
+
       tabsContainer.appendChild(el);
     }
   }

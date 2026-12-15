@@ -46,6 +46,8 @@ pub struct App {
     pub policy_log_path: PathBuf,
     pub settings: Settings,
     pub policy_cooldown: u8,
+    pub last_private_ws_mb: f64,
+    pub prewake_tab: Option<(u32, Instant)>,
     pub started_at: Instant,
     pub demo_suspend_after_secs: Option<u64>,
     pub demo_suspend_triggered: bool,
@@ -105,6 +107,8 @@ impl App {
             policy_log_path,
             settings,
             policy_cooldown: 0,
+            last_private_ws_mb: 0.0,
+            prewake_tab: None,
             started_at: Instant::now(),
             demo_suspend_after_secs: None,
             demo_suspend_triggered: false,
@@ -317,6 +321,13 @@ impl App {
                     self.sync_ui();
                 }
             }
+            UiToRust::PrewakeHover { id } => {
+                self.start_prewake(id);
+            }
+            UiToRust::ClearCache => {
+                snapshot::cleanup_all_snapshots(&self.cache_dir);
+                log::info!("Cleared snapshot cache at {}", self.cache_dir.display());
+            }
         }
     }
 
@@ -462,6 +473,8 @@ impl App {
     }
 
     pub fn handle_memory_snapshot(&mut self, report: MemoryReport) {
+        self.last_private_ws_mb = report.total_private_ws_mb;
+        self.expire_stale_prewake();
         let heavy_warning = self.evaluate_budget_policy(&report);
 
         if let Ok(json) = serde_json::to_string(&RustToUi::MemoryUpdate {
@@ -775,11 +788,85 @@ impl App {
         }
     }
 
-    fn wake_if_sleeping(&mut self, id: u32) {
-        let (is_sleeping, url, has_snapshot) = match self.tab_manager.get_mut(id) {
-            Some(t) => (t.state == TabState::Sleeping, t.url.clone(), t.has_snapshot),
+    fn start_prewake(&mut self, id: u32) {
+        if self.last_private_ws_mb > self.settings.soft_limit_mb {
+            return;
+        }
+        if let Some((existing_id, _)) = self.prewake_tab {
+            if existing_id == id {
+                return;
+            }
+            self.cancel_prewake(existing_id);
+        }
+
+        let (is_sleeping, url) = match self.tab_manager.get_mut(id) {
+            Some(t) => (t.state == TabState::Sleeping, t.url.clone()),
             None => return,
         };
+        if !is_sleeping || snapshot::is_sensitive_url(&url) {
+            return;
+        }
+
+        if let Ok(view) = self.build_tab_webview(id, &url, false) {
+            webview2_ext::attach_audio_listener(&view, id, self.proxy.clone());
+            if let Some(tab) = self.tab_manager.get_mut(id) {
+                tab.view = Some(view);
+                tab.prewaking = true;
+                self.prewake_tab = Some((id, Instant::now()));
+                log::info!("Pre-waking sleeping tab {id} on hover");
+            }
+        }
+    }
+
+    fn cancel_prewake(&mut self, id: u32) {
+        if self.tab_manager.active_id == Some(id) {
+            self.prewake_tab = None;
+            return;
+        }
+        if let Some(tab) = self.tab_manager.get_mut(id) {
+            if tab.prewaking {
+                tab.view = None;
+                tab.prewaking = false;
+                tab.state = TabState::Sleeping;
+                log::info!("Cancelled unused pre-wake for tab {id}");
+            }
+        }
+        if self.prewake_tab.map(|(pid, _)| pid) == Some(id) {
+            self.prewake_tab = None;
+        }
+    }
+
+    fn expire_stale_prewake(&mut self) {
+        if let Some((id, started)) = self.prewake_tab {
+            if started.elapsed().as_secs() >= 10 {
+                self.cancel_prewake(id);
+            }
+        }
+    }
+
+    fn wake_if_sleeping(&mut self, id: u32) {
+        let (is_sleeping, is_prewaking, url, has_snapshot) = match self.tab_manager.get_mut(id) {
+            Some(t) => (
+                t.state == TabState::Sleeping,
+                t.prewaking,
+                t.url.clone(),
+                t.has_snapshot,
+            ),
+            None => return,
+        };
+        if is_prewaking {
+            self.prewake_tab = None;
+            if let Some(tab) = self.tab_manager.get_mut(id) {
+                tab.prewaking = false;
+                tab.state = TabState::Live;
+                if let Some(view) = &tab.view {
+                    let _ = view.set_visible(true);
+                }
+            }
+            self.snapshot_view = None;
+            snapshot::remove_snapshot(&self.cache_dir, id);
+            return;
+        }
         if !is_sleeping {
             self.snapshot_view = None;
             return;

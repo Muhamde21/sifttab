@@ -20,6 +20,8 @@ pub enum UiToRust {
     ReopenClosed,
     NextTab,
     PrevTab,
+    PrewakeHover { id: u32 },
+    ClearCache,
 }
 
 /// Messages sent from content pages (initialization script) to Rust.
