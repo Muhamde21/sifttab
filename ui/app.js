@@ -20,8 +20,11 @@
     tabsContainer.innerHTML = "";
     for (const tab of tabs) {
       const el = document.createElement("div");
-      el.className = "tab" + (tab.active ? " active" : "") + (tab.state === "suspended" ? " suspended" : "");
-      el.title = (tab.title || tab.url) + (tab.state === "suspended" ? " [Suspended]" : "") + (tab.no_sleep ? " [Audio/Protected]" : "");
+      const stateClass = tab.state === "suspended" ? " suspended" : (tab.state === "sleeping" ? " sleeping" : "");
+      el.className = "tab" + (tab.active ? " active" : "") + stateClass;
+      el.title = (tab.title || tab.url) +
+        (tab.state === "suspended" ? " [Suspended]" : (tab.state === "sleeping" ? " [Sleeping]" : "")) +
+        (tab.no_sleep ? " [Audio/Protected]" : "");
       el.setAttribute("role", "tab");
       el.setAttribute("aria-selected", tab.active ? "true" : "false");
 
@@ -75,12 +78,14 @@
       addressInput.select();
     } else if (msg.type === "memory_update" && msg.report) {
       const r = msg.report;
-      ramBadge.textContent = "RAM: " + Math.round(r.total_private_mb) + " MB";
+      ramBadge.textContent = "RAM: " + Math.round(r.total_private_ws_mb) + " MB";
       ramBadge.title =
-        "Private Total: " + r.total_private_mb + " MB (Working Set: " + r.total_ws_mb + " MB)\n" +
-        "Main: " + r.main_private_mb + " MB | Browser: " + r.browser_private_mb + " MB\n" +
-        "GPU: " + r.gpu_private_mb + " MB | Renderers (" + r.renderer_count + "): " + r.renderers_private_mb + " MB\n" +
-        "Utility/Crashpad: " + r.utility_private_mb + " MB | Processes: " + r.process_count;
+        "Private WS (Task Manager): " + r.total_private_ws_mb + " MB\n" +
+        "Private Bytes (Commit): " + r.total_private_mb + " MB | Working Set: " + r.total_ws_mb + " MB\n" +
+        "Compressed/Paged Delta: " + r.compressed_or_paged_mb + " MB\n" +
+        "Main: " + r.main_private_ws_mb + " MB | Browser: " + r.browser_private_ws_mb + " MB\n" +
+        "GPU: " + r.gpu_private_ws_mb + " MB | Renderers (" + r.renderer_count + "): " + r.renderers_private_ws_mb + " MB\n" +
+        "Utility/Crashpad: " + r.utility_private_ws_mb + " MB | Processes: " + r.process_count;
     }
   };
 

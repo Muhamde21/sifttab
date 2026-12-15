@@ -1,3 +1,4 @@
+use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -12,6 +13,7 @@ use wry::{
 
 use crate::ipc::{normalize_address_input, PageToRust, RustToUi, UiToRust};
 use crate::memory_monitor::{self, MemoryReport};
+use crate::snapshot;
 use crate::tab::{Tab, TabState};
 use crate::tab_manager::TabManager;
 use crate::webview2_ext::{self, MemoryTarget};
@@ -20,6 +22,7 @@ pub const CHROME_HEIGHT: u32 = 82;
 const DEFAULT_HOME_URL: &str = "lite://newtab";
 const IDLE_SUSPEND_SECS: u64 = 120;
 const MAX_SUSPENDED: usize = 5;
+const PRIVATE_BYTES_GUARD_MB: f64 = 1536.0;
 
 #[derive(Debug)]
 pub enum UserEvent {
@@ -29,18 +32,23 @@ pub enum UserEvent {
     MemorySnapshot(MemoryReport),
     SuspendResult { tab_id: u32, ok: bool },
     AudioStateChanged { tab_id: u32, playing: bool },
+    SnapshotCaptured { tab_id: u32, ok: bool },
 }
 
 pub struct App {
     pub window: Window,
     pub web_context: WebContext,
     pub chrome_view: WebView,
+    pub snapshot_view: Option<WebView>,
     pub tab_manager: TabManager,
     pub proxy: EventLoopProxy<UserEvent>,
     pub tab_count: Arc<AtomicUsize>,
+    pub cache_dir: PathBuf,
     pub started_at: Instant,
     pub demo_suspend_after_secs: Option<u64>,
     pub demo_suspend_triggered: bool,
+    pub demo_sleep_20_after_secs: Option<u64>,
+    pub demo_sleep_20_triggered: bool,
 }
 
 impl App {
@@ -75,19 +83,26 @@ impl App {
             .build_as_child(&window)?;
 
         let tab_count = Arc::new(AtomicUsize::new(0));
-        let csv_path = resolve_data_root().join("memory_log.csv");
+        let data_root = resolve_data_root();
+        let cache_dir = data_root.join("cache");
+        snapshot::cleanup_all_snapshots(&cache_dir);
+        let csv_path = data_root.join("memory_log.csv");
         memory_monitor::start_monitor(proxy.clone(), Arc::clone(&tab_count), csv_path);
 
         let mut app = Self {
             window,
             web_context,
             chrome_view,
+            snapshot_view: None,
             tab_manager: TabManager::new(),
             proxy,
             tab_count,
+            cache_dir,
             started_at: Instant::now(),
             demo_suspend_after_secs: None,
             demo_suspend_triggered: false,
+            demo_sleep_20_after_secs: None,
+            demo_sleep_20_triggered: false,
         };
 
         app.create_tab(Some(DEFAULT_HOME_URL.to_string()), true)?;
@@ -100,6 +115,25 @@ impl App {
             .unwrap_or_else(|| DEFAULT_HOME_URL.to_string());
 
         let id = self.tab_manager.allocate_id();
+        let view = self.build_tab_webview(id, &target_url, activate)?;
+
+        let tab = Tab::new(id, target_url, Some(view));
+        if let Some(v) = &tab.view {
+            webview2_ext::attach_audio_listener(v, id, self.proxy.clone());
+        }
+        self.tab_manager.push_tab(tab, activate);
+        self.tab_count
+            .store(self.tab_manager.tabs.len(), Ordering::Relaxed);
+        self.sync_ui();
+        Ok(id)
+    }
+
+    fn build_tab_webview(
+        &mut self,
+        id: u32,
+        target_url: &str,
+        visible: bool,
+    ) -> wry::Result<WebView> {
         let logical = self
             .window
             .inner_size()
@@ -133,6 +167,12 @@ impl App {
                 }}
                 window.addEventListener("DOMContentLoaded", () => {{
                     sendMeta();
+                    try {{
+                        window.ipc.postMessage(JSON.stringify({{
+                            type: "dom_ready",
+                            tab_id: TAB_ID
+                        }}));
+                    }} catch (_) {{}}
                     const titleEl = document.querySelector("title");
                     if (titleEl) {{
                         new MutationObserver(sendMeta).observe(titleEl, {{ childList: true, characterData: true, subtree: true }});
@@ -166,7 +206,7 @@ impl App {
             "#
         );
 
-        let view = WebViewBuilder::with_web_context(&mut self.web_context)
+        WebViewBuilder::with_web_context(&mut self.web_context)
             .with_bounds(content_rect(logical.width, logical.height))
             .with_custom_protocol("lite".into(), |_webview_id, req| {
                 let uri = req.uri().to_string();
@@ -180,8 +220,8 @@ impl App {
                     .body(body.into())
                     .unwrap_or_else(|_| Response::new(Vec::new().into()))
             })
-            .with_url(&target_url)
-            .with_visible(activate)
+            .with_url(target_url)
+            .with_visible(visible)
             .with_initialization_script(&init_script)
             .with_ipc_handler(
                 move |req| match serde_json::from_str::<PageToRust>(req.body()) {
@@ -199,17 +239,7 @@ impl App {
                 }
                 false
             })
-            .build_as_child(&self.window)?;
-
-        let tab = Tab::new(id, target_url, Some(view));
-        if let Some(v) = &tab.view {
-            webview2_ext::attach_audio_listener(v, id, self.proxy.clone());
-        }
-        self.tab_manager.push_tab(tab, activate);
-        self.tab_count
-            .store(self.tab_manager.tabs.len(), Ordering::Relaxed);
-        self.sync_ui();
-        Ok(id)
+            .build_as_child(&self.window)
     }
 
     pub fn handle_ui_message(&mut self, msg: UiToRust) {
@@ -223,11 +253,13 @@ impl App {
             }
             UiToRust::SwitchTab { id } => {
                 if self.tab_manager.switch_to(id) {
+                    self.wake_if_sleeping(id);
                     self.sync_ui();
                 }
             }
             UiToRust::SwitchTabNumber { num } => {
-                if self.tab_manager.switch_to_number(num).is_some() {
+                if let Some(id) = self.tab_manager.switch_to_number(num) {
+                    self.wake_if_sleeping(id);
                     self.sync_ui();
                 }
             }
@@ -267,12 +299,14 @@ impl App {
                 }
             }
             UiToRust::NextTab => {
-                if self.tab_manager.next_tab().is_some() {
+                if let Some(id) = self.tab_manager.next_tab() {
+                    self.wake_if_sleeping(id);
                     self.sync_ui();
                 }
             }
             UiToRust::PrevTab => {
-                if self.tab_manager.prev_tab().is_some() {
+                if let Some(id) = self.tab_manager.prev_tab() {
+                    self.wake_if_sleeping(id);
                     self.sync_ui();
                 }
             }
@@ -300,10 +334,27 @@ impl App {
                     self.sync_ui();
                 }
             }
+            PageToRust::DomReady { tab_id } => {
+                self.finish_wake_tab(tab_id);
+            }
+            PageToRust::SleepState {
+                tab_id,
+                sx,
+                sy,
+                has_password,
+                form_json,
+            } => {
+                if let Some(tab) = self.tab_manager.get_mut(tab_id) {
+                    tab.scroll_x = sx;
+                    tab.scroll_y = sy;
+                    tab.form_state_json = if has_password { None } else { Some(form_json) };
+                }
+            }
             PageToRust::Shortcut { action, num } => match action.as_str() {
                 "switch_num" => {
                     if let Some(n) = num {
-                        if self.tab_manager.switch_to_number(n).is_some() {
+                        if let Some(id) = self.tab_manager.switch_to_number(n) {
+                            self.wake_if_sleeping(id);
                             self.sync_ui();
                         }
                     }
@@ -322,12 +373,14 @@ impl App {
                     }
                 }
                 "next_tab" => {
-                    if self.tab_manager.next_tab().is_some() {
+                    if let Some(id) = self.tab_manager.next_tab() {
+                        self.wake_if_sleeping(id);
                         self.sync_ui();
                     }
                 }
                 "prev_tab" => {
-                    if self.tab_manager.prev_tab().is_some() {
+                    if let Some(id) = self.tab_manager.prev_tab() {
+                        self.wake_if_sleeping(id);
                         self.sync_ui();
                     }
                 }
@@ -340,21 +393,13 @@ impl App {
         }
     }
 
-    fn close_tab_or_reopen(&mut self, id: u32) {
-        self.tab_manager.close_tab(id);
-        self.tab_count
-            .store(self.tab_manager.tabs.len(), Ordering::Relaxed);
-        if self.tab_manager.tabs.is_empty() {
-            let _ = self.create_tab(Some(DEFAULT_HOME_URL.to_string()), true);
-        } else {
-            self.sync_ui();
-        }
-    }
-
     pub fn apply_cli_args(&mut self) {
         let args: Vec<String> = std::env::args().collect();
-        if args.iter().any(|a| a == "--demo-10-tabs") {
-            let demo_urls = [
+        let demo_20 = args.iter().any(|a| a == "--demo-20-tabs");
+        let demo_10 = args.iter().any(|a| a == "--demo-10-tabs");
+
+        if demo_20 || demo_10 {
+            let mut demo_urls = vec![
                 "https://en.wikipedia.org/wiki/Rust_(programming_language)",
                 "https://github.com/tauri-apps/wry",
                 "https://www.rust-lang.org",
@@ -366,7 +411,20 @@ impl App {
                 "https://www.bbc.com/news",
                 "https://duckduckgo.com",
             ];
-            // Replace initial tab with first URL, then open the remaining 9.
+            if demo_20 {
+                demo_urls.extend_from_slice(&[
+                    "https://crates.io",
+                    "https://docs.rs",
+                    "https://www.wikipedia.org",
+                    "https://httpbin.org/html",
+                    "https://www.gnu.org",
+                    "https://www.kernel.org",
+                    "https://www.debian.org",
+                    "https://www.mozilla.org",
+                    "https://www.sqlite.org",
+                    "https://www.postgresql.org",
+                ]);
+            }
             if let Some(first_id) = self.tab_manager.tabs.first().map(|t| t.id) {
                 if let Some(tab) = self.tab_manager.get_mut(first_id) {
                     tab.url = demo_urls[0].to_string();
@@ -387,13 +445,29 @@ impl App {
                 }
             }
         }
+        if let Some(pos) = args.iter().position(|a| a == "--sleep-20-after") {
+            if let Some(secs_str) = args.get(pos + 1) {
+                if let Ok(secs) = secs_str.parse::<u64>() {
+                    self.demo_sleep_20_after_secs = Some(secs);
+                }
+            }
+        }
     }
 
     pub fn handle_memory_snapshot(&mut self, report: MemoryReport) {
+        let total_private_bytes = report.total_private_mb;
         if let Ok(json) = serde_json::to_string(&RustToUi::MemoryUpdate { report }) {
             let _ = self
                 .chrome_view
                 .evaluate_script(&format!("window.__onRustMessage({json});"));
+        }
+
+        if let Some(after) = self.demo_sleep_20_after_secs {
+            if !self.demo_sleep_20_triggered && self.started_at.elapsed().as_secs() >= after {
+                self.demo_sleep_20_triggered = true;
+                self.apply_three_tier_demo();
+                return;
+            }
         }
 
         if let Some(after) = self.demo_suspend_after_secs {
@@ -415,24 +489,71 @@ impl App {
                 for id in candidates {
                     self.suspend_tab(id);
                 }
+                return;
             }
-        } else {
-            self.run_idle_suspend_policy();
+        }
+
+        // Secondary guard: if Private Bytes exceeds 1.5GB, sleep an eligible tab immediately.
+        if total_private_bytes > PRIVATE_BYTES_GUARD_MB {
+            if let Some(id) = self.oldest_sleep_candidate() {
+                log::warn!(
+                    "Private Bytes guard triggered ({total_private_bytes:.1} MB > {PRIVATE_BYTES_GUARD_MB} MB); sleeping tab {id}"
+                );
+                self.sleep_tab(id);
+                return;
+            }
+        }
+
+        self.run_idle_policy();
+    }
+
+    fn apply_three_tier_demo(&mut self) {
+        // Keep active + previous Live (2), suspend 5, sleep the rest (13).
+        let eligible: Vec<u32> = self
+            .tab_manager
+            .tabs
+            .iter()
+            .filter(|t| {
+                Some(t.id) != self.tab_manager.active_id
+                    && Some(t.id) != self.tab_manager.previous_id
+                    && !t.no_sleep
+            })
+            .map(|t| t.id)
+            .collect();
+
+        for (idx, id) in eligible.into_iter().enumerate() {
+            if idx < MAX_SUSPENDED {
+                self.suspend_tab(id);
+            } else {
+                self.sleep_tab(id);
+            }
         }
     }
 
-    fn run_idle_suspend_policy(&mut self) {
-        let suspended_count = self
+    fn run_idle_policy(&mut self) {
+        let suspended_ids: Vec<u32> = self
             .tab_manager
             .tabs
             .iter()
             .filter(|t| t.state == TabState::Suspended)
-            .count();
-        if suspended_count >= MAX_SUSPENDED {
-            return;
+            .map(|t| t.id)
+            .collect();
+
+        if suspended_ids.len() > MAX_SUSPENDED {
+            if let Some(oldest_susp) = self
+                .tab_manager
+                .tabs
+                .iter()
+                .filter(|t| t.state == TabState::Suspended && !t.no_sleep)
+                .min_by_key(|t| t.last_active)
+                .map(|t| t.id)
+            {
+                self.sleep_tab(oldest_susp);
+                return;
+            }
         }
 
-        let candidate = self
+        let idle_live = self
             .tab_manager
             .tabs
             .iter()
@@ -446,9 +567,27 @@ impl App {
             .min_by_key(|t| t.last_active)
             .map(|t| t.id);
 
-        if let Some(id) = candidate {
-            self.suspend_tab(id);
+        if let Some(id) = idle_live {
+            if suspended_ids.len() >= MAX_SUSPENDED {
+                self.sleep_tab(id);
+            } else {
+                self.suspend_tab(id);
+            }
         }
+    }
+
+    fn oldest_sleep_candidate(&self) -> Option<u32> {
+        self.tab_manager
+            .tabs
+            .iter()
+            .filter(|t| {
+                Some(t.id) != self.tab_manager.active_id
+                    && Some(t.id) != self.tab_manager.previous_id
+                    && t.state != TabState::Sleeping
+                    && !t.no_sleep
+            })
+            .min_by_key(|t| t.last_active)
+            .map(|t| t.id)
     }
 
     fn suspend_tab(&mut self, id: u32) {
@@ -471,6 +610,175 @@ impl App {
         }
     }
 
+    fn sleep_tab(&mut self, id: u32) {
+        let active_id = self.tab_manager.active_id;
+        let previous_id = self.tab_manager.previous_id;
+        let Some(tab) = self.tab_manager.get_mut(id) else {
+            return;
+        };
+        if Some(id) == active_id
+            || Some(id) == previous_id
+            || tab.no_sleep
+            || tab.state == TabState::Sleeping
+        {
+            return;
+        }
+
+        let sensitive = snapshot::is_sensitive_url(&tab.url);
+        if let Some(view) = &tab.view {
+            let extract_js = format!(
+                r#"(function() {{
+                    try {{
+                        const hasPwd = !!document.querySelector('input[type=password]');
+                        const f = [...document.querySelectorAll('input,textarea,select')]
+                            .filter(e => e.type !== 'password' && !(e.autocomplete || '').toLowerCase().startsWith('cc-'))
+                            .slice(0, 60)
+                            .map(e => ({{ k: e.name || e.id || '', v: e.value || '', c: !!e.checked }}))
+                            .filter(x => x.k);
+                        window.ipc.postMessage(JSON.stringify({{
+                            type: "sleep_state",
+                            tab_id: {id},
+                            sx: window.scrollX || 0,
+                            sy: window.scrollY || 0,
+                            has_password: hasPwd,
+                            form_json: JSON.stringify(f)
+                        }}));
+                    }} catch (_) {{}}
+                }})();"#
+            );
+            let _ = view.evaluate_script(&extract_js);
+
+            if !sensitive && tab.state == TabState::Live {
+                let out_path = snapshot::snapshot_path(&self.cache_dir, id);
+                snapshot::capture_tab_snapshot(view, id, out_path, self.proxy.clone());
+                return;
+            }
+        }
+
+        tab.view = None;
+        tab.has_snapshot = false;
+        tab.state = TabState::Sleeping;
+        self.sync_ui();
+    }
+
+    pub fn handle_snapshot_captured(&mut self, tab_id: u32, ok: bool) {
+        if self.tab_manager.active_id == Some(tab_id) {
+            snapshot::remove_snapshot(&self.cache_dir, tab_id);
+            return;
+        }
+        if let Some(tab) = self.tab_manager.get_mut(tab_id) {
+            if tab.no_sleep {
+                snapshot::remove_snapshot(&self.cache_dir, tab_id);
+                return;
+            }
+            tab.view = None;
+            tab.has_snapshot = ok;
+            tab.state = TabState::Sleeping;
+            self.sync_ui();
+        }
+    }
+
+    fn wake_if_sleeping(&mut self, id: u32) {
+        let (is_sleeping, url, has_snapshot) = match self.tab_manager.get_mut(id) {
+            Some(t) => (t.state == TabState::Sleeping, t.url.clone(), t.has_snapshot),
+            None => return,
+        };
+        if !is_sleeping {
+            self.snapshot_view = None;
+            return;
+        }
+
+        if has_snapshot {
+            self.show_snapshot_overlay(id);
+        }
+
+        match self.build_tab_webview(id, &url, false) {
+            Ok(view) => {
+                webview2_ext::attach_audio_listener(&view, id, self.proxy.clone());
+                if let Some(tab) = self.tab_manager.get_mut(id) {
+                    tab.view = Some(view);
+                    tab.state = TabState::Live;
+                    tab.waking = true;
+                }
+            }
+            Err(err) => {
+                log::warn!("Failed to wake sleeping tab {id}: {err}");
+            }
+        }
+    }
+
+    fn show_snapshot_overlay(&mut self, tab_id: u32) {
+        let snap_path = snapshot::snapshot_path(&self.cache_dir, tab_id);
+        let Ok(bytes) = fs::read(&snap_path) else {
+            return;
+        };
+        let b64 = base64_encode(&bytes);
+        let html = format!(
+            r#"<!DOCTYPE html><html><body style="margin:0;background:#1e2024;display:flex;align-items:flex-start;justify-content:center;overflow:hidden;">
+            <img src="data:image/jpeg;base64,{b64}" style="width:100%;height:auto;display:block;"/>
+            </body></html>"#
+        );
+        let logical = self
+            .window
+            .inner_size()
+            .to_logical::<u32>(self.window.scale_factor());
+
+        if let Ok(overlay) = WebViewBuilder::with_web_context(&mut self.web_context)
+            .with_bounds(content_rect(logical.width, logical.height))
+            .with_html(html)
+            .build_as_child(&self.window)
+        {
+            self.snapshot_view = Some(overlay);
+        }
+    }
+
+    fn finish_wake_tab(&mut self, tab_id: u32) {
+        let is_active = self.tab_manager.active_id == Some(tab_id);
+        let Some(tab) = self.tab_manager.get_mut(tab_id) else {
+            return;
+        };
+        if !tab.waking {
+            return;
+        }
+        let sx = tab.scroll_x;
+        let sy = tab.scroll_y;
+        let form_json = tab
+            .form_state_json
+            .clone()
+            .unwrap_or_else(|| String::from("[]"));
+
+        if let Some(view) = &tab.view {
+            let restore_js = format!(
+                r#"(function() {{
+                    const sx = {sx}, sy = {sy};
+                    const fields = {form_json};
+                    function apply() {{
+                        window.scrollTo(sx, sy);
+                        for (const item of fields) {{
+                            const el = document.getElementsByName(item.k)[0] || document.getElementById(item.k);
+                            if (!el || el.type === 'password') continue;
+                            if (el.type === 'checkbox' || el.type === 'radio') el.checked = !!item.c;
+                            else el.value = item.v;
+                        }}
+                    }}
+                    apply();
+                    setTimeout(apply, 300);
+                    setTimeout(apply, 600);
+                    setTimeout(apply, 900);
+                }})();"#
+            );
+            let _ = view.evaluate_script(&restore_js);
+            let _ = view.set_visible(is_active);
+        }
+        tab.waking = false;
+        tab.has_snapshot = false;
+        if is_active {
+            self.snapshot_view = None;
+        }
+        snapshot::remove_snapshot(&self.cache_dir, tab_id);
+        self.sync_ui();
+    }
+
     pub fn handle_suspend_result(&mut self, tab_id: u32, ok: bool) {
         if !ok {
             return;
@@ -491,6 +799,21 @@ impl App {
         }
     }
 
+    fn close_tab_or_reopen(&mut self, id: u32) {
+        snapshot::remove_snapshot(&self.cache_dir, id);
+        self.tab_manager.close_tab(id);
+        self.tab_count
+            .store(self.tab_manager.tabs.len(), Ordering::Relaxed);
+        if self.tab_manager.tabs.is_empty() {
+            let _ = self.create_tab(Some(DEFAULT_HOME_URL.to_string()), true);
+        } else {
+            if let Some(active) = self.tab_manager.active_id {
+                self.wake_if_sleeping(active);
+            }
+            self.sync_ui();
+        }
+    }
+
     pub fn resize(&self) {
         let logical = self
             .window
@@ -498,6 +821,9 @@ impl App {
             .to_logical::<u32>(self.window.scale_factor());
         let _ = self.chrome_view.set_bounds(chrome_rect(logical.width));
         let content = content_rect(logical.width, logical.height);
+        if let Some(overlay) = &self.snapshot_view {
+            let _ = overlay.set_bounds(content);
+        }
         for tab in &self.tab_manager.tabs {
             if let Some(view) = &tab.view {
                 let _ = view.set_bounds(content);
@@ -530,6 +856,30 @@ impl App {
                 .evaluate_script(&format!("window.__onRustMessage({json});"));
         }
     }
+}
+
+fn base64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
+        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[((n >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(n & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
 }
 
 fn chrome_rect(width: u32) -> Rect {

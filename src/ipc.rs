@@ -32,6 +32,16 @@ pub enum PageToRust {
         url: String,
         favicon: Option<String>,
     },
+    DomReady {
+        tab_id: u32,
+    },
+    SleepState {
+        tab_id: u32,
+        sx: f64,
+        sy: f64,
+        has_password: bool,
+        form_json: String,
+    },
     Shortcut {
         action: String,
         num: Option<u8>,

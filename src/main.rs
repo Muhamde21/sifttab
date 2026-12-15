@@ -1,6 +1,7 @@
 mod app;
 mod ipc;
 mod memory_monitor;
+mod snapshot;
 mod tab;
 mod tab_manager;
 mod webview2_ext;
@@ -59,6 +60,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 UserEvent::AudioStateChanged { tab_id, playing } => {
                     app.handle_audio_changed(tab_id, playing);
+                }
+                UserEvent::SnapshotCaptured { tab_id, ok } => {
+                    app.handle_snapshot_captured(tab_id, ok);
                 }
             },
             _ => {}

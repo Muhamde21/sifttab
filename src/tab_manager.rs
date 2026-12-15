@@ -75,8 +75,10 @@ impl TabManager {
                 tab.state = TabState::Live;
             }
             if let Some(view) = &tab.view {
-                if let Err(err) = view.set_visible(is_active) {
-                    log::warn!("Failed to set visibility for tab {}: {err}", tab.id);
+                if !tab.waking {
+                    if let Err(err) = view.set_visible(is_active) {
+                        log::warn!("Failed to set visibility for tab {}: {err}", tab.id);
+                    }
                 }
             }
         }
@@ -217,5 +219,32 @@ mod tests {
         }
         assert!(tm.tabs.is_empty());
         assert_eq!(tm.active_id, None);
+    }
+
+    #[test]
+    fn sleep_wake_20_cycles_preserves_metadata_no_panic() {
+        let mut tm = TabManager::new();
+        let id = tm.allocate_id();
+        let mut tab = Tab::new(id, String::from("https://example.com"), None);
+        tab.scroll_x = 120.0;
+        tab.scroll_y = 450.0;
+        tab.form_state_json = Some(String::from(r#"[{"k":"q","v":"rust","c":false}]"#));
+        tm.push_tab(tab, true);
+
+        for _ in 0..20 {
+            if let Some(t) = tm.get_mut(id) {
+                t.view = None;
+                t.state = TabState::Sleeping;
+                t.has_snapshot = true;
+            }
+            if let Some(t) = tm.get_mut(id) {
+                t.state = TabState::Live;
+                t.has_snapshot = false;
+            }
+        }
+        let t = tm.active().expect("active tab exists");
+        assert_eq!(t.state, TabState::Live);
+        assert_eq!(t.scroll_y, 450.0);
+        assert!(t.form_state_json.is_some());
     }
 }

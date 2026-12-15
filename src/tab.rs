@@ -1,14 +1,14 @@
 use std::time::Instant;
 use wry::WebView;
 
-/// Lifecycle state of a tab.
-/// Step 2 defines all three states; only `Live` is active until Steps 4-5.
+/// Lifecycle state of a tab:
+/// - `Live`: active or recently used with live WebView
+/// - `Suspended`: hidden + `TrySuspend` + low memory target
+/// - `Sleeping`: WebView dropped (`view = None`), metadata + JPEG snapshot on disk
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TabState {
     Live,
-    #[allow(dead_code)]
     Suspended,
-    #[allow(dead_code)]
     Sleeping,
 }
 
@@ -20,12 +20,12 @@ pub struct Tab {
     pub favicon: Option<String>,
     pub last_active: Instant,
     pub state: TabState,
-    #[allow(dead_code)]
     pub no_sleep: bool,
-    #[allow(dead_code)]
     pub scroll_x: f64,
-    #[allow(dead_code)]
     pub scroll_y: f64,
+    pub form_state_json: Option<String>,
+    pub has_snapshot: bool,
+    pub waking: bool,
     pub view: Option<WebView>,
 }
 
@@ -41,6 +41,9 @@ impl Tab {
             no_sleep: false,
             scroll_x: 0.0,
             scroll_y: 0.0,
+            form_state_json: None,
+            has_snapshot: false,
+            waking: false,
             view,
         }
     }

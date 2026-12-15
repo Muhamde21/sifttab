@@ -32,17 +32,48 @@ extern "system" {
 }
 
 const PROCESS_COMMAND_LINE_INFORMATION: u32 = 60;
+const PROCESS_VM_COUNTERS_EX2: u32 = 91;
+
+/// Matches Windows SDK `PROCESS_MEMORY_COUNTERS_EX2`.
+#[repr(C)]
+struct ProcessMemoryCountersEx2 {
+    cb: u32,
+    page_fault_count: u32,
+    peak_working_set_size: usize,
+    working_set_size: usize,
+    quota_peak_paged_pool_usage: usize,
+    quota_paged_pool_usage: usize,
+    quota_peak_non_paged_pool_usage: usize,
+    quota_non_paged_pool_usage: usize,
+    pagefile_usage: usize,
+    peak_pagefile_usage: usize,
+    private_usage: usize,
+    private_working_set_size: usize,
+    shared_commit_usage: u64,
+}
+
+/// Matches Windows `VM_COUNTERS_EX2` (subset up to PrivateWorkingSetSize) when available.
+#[repr(C)]
+struct VmCountersEx2 {
+    counters_ex: [usize; 12],
+    private_working_set_size: usize,
+    shared_commit_usage: usize,
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct MemoryReport {
+    pub main_private_ws_mb: f64,
     pub main_private_mb: f64,
     pub main_ws_mb: f64,
-    pub browser_private_mb: f64,
-    pub gpu_private_mb: f64,
-    pub renderers_private_mb: f64,
-    pub utility_private_mb: f64,
+    pub browser_private_ws_mb: f64,
+    pub gpu_private_ws_mb: f64,
+    pub renderers_private_ws_mb: f64,
+    pub utility_private_ws_mb: f64,
+    pub total_private_ws_mb: f64,
     pub total_private_mb: f64,
     pub total_ws_mb: f64,
+    /// Estimated paged/compressed commit delta (`max(0, PrivateBytes - PrivateWS)`).
+    pub compressed_or_paged_mb: f64,
     pub renderer_count: usize,
     pub process_count: usize,
 }
@@ -59,6 +90,12 @@ struct ProcNode {
     pid: u32,
     parent_pid: u32,
     exe_name: String,
+}
+
+struct ProcMemSample {
+    private_ws_mb: f64,
+    private_bytes_mb: f64,
+    working_set_mb: f64,
 }
 
 /// Spawns a background thread that samples memory every 2 seconds and logs to CSV.
@@ -79,7 +116,7 @@ pub fn start_monitor(
         {
             let _ = writeln!(
                 file,
-                "timestamp_unix,tabs,main_private_mb,browser_private_mb,gpu_private_mb,renderers_private_mb,utility_private_mb,total_private_mb,total_ws_mb"
+                "timestamp_unix,tabs,main_pws_mb,browser_pws_mb,gpu_pws_mb,renderers_pws_mb,utility_pws_mb,total_private_ws_mb,total_private_bytes_mb,total_ws_mb,compressed_or_paged_mb"
             );
         }
     }
@@ -105,40 +142,41 @@ pub fn start_monitor(
 pub fn sample_process_tree(root_pid: u32) -> MemoryReport {
     let nodes = snapshot_processes();
     let mut children_by_parent: HashMap<u32, Vec<&ProcNode>> = HashMap::new();
-    let mut by_pid: HashMap<u32, &ProcNode> = HashMap::new();
-
     for node in &nodes {
-        by_pid.insert(node.pid, node);
         children_by_parent
             .entry(node.parent_pid)
             .or_default()
             .push(node);
     }
 
-    // BFS from our own PID to collect only our descendants.
     let mut visited: HashSet<u32> = HashSet::new();
     let mut queue: VecDeque<u32> = VecDeque::new();
     visited.insert(root_pid);
     queue.push_back(root_pid);
 
     let mut report = MemoryReport {
+        main_private_ws_mb: 0.0,
         main_private_mb: 0.0,
         main_ws_mb: 0.0,
-        browser_private_mb: 0.0,
-        gpu_private_mb: 0.0,
-        renderers_private_mb: 0.0,
-        utility_private_mb: 0.0,
+        browser_private_ws_mb: 0.0,
+        gpu_private_ws_mb: 0.0,
+        renderers_private_ws_mb: 0.0,
+        utility_private_ws_mb: 0.0,
+        total_private_ws_mb: 0.0,
         total_private_mb: 0.0,
         total_ws_mb: 0.0,
+        compressed_or_paged_mb: 0.0,
         renderer_count: 0,
         process_count: 0,
     };
 
-    if let Some((priv_mb, ws_mb)) = query_process_memory(root_pid) {
-        report.main_private_mb = priv_mb;
-        report.main_ws_mb = ws_mb;
-        report.total_private_mb += priv_mb;
-        report.total_ws_mb += ws_mb;
+    if let Some(m) = query_process_memory(root_pid) {
+        report.main_private_ws_mb = m.private_ws_mb;
+        report.main_private_mb = m.private_bytes_mb;
+        report.main_ws_mb = m.working_set_mb;
+        report.total_private_ws_mb += m.private_ws_mb;
+        report.total_private_mb += m.private_bytes_mb;
+        report.total_ws_mb += m.working_set_mb;
         report.process_count += 1;
     }
 
@@ -151,19 +189,20 @@ pub fn sample_process_tree(root_pid: u32) -> MemoryReport {
                 queue.push_back(child.pid);
 
                 if child.exe_name.eq_ignore_ascii_case("msedgewebview2.exe") {
-                    if let Some((priv_mb, ws_mb)) = query_process_memory(child.pid) {
-                        report.total_private_mb += priv_mb;
-                        report.total_ws_mb += ws_mb;
+                    if let Some(m) = query_process_memory(child.pid) {
+                        report.total_private_ws_mb += m.private_ws_mb;
+                        report.total_private_mb += m.private_bytes_mb;
+                        report.total_ws_mb += m.working_set_mb;
                         report.process_count += 1;
 
                         match classify_webview_process(child.pid) {
-                            ChildRole::Browser => report.browser_private_mb += priv_mb,
-                            ChildRole::Gpu => report.gpu_private_mb += priv_mb,
+                            ChildRole::Browser => report.browser_private_ws_mb += m.private_ws_mb,
+                            ChildRole::Gpu => report.gpu_private_ws_mb += m.private_ws_mb,
                             ChildRole::Renderer => {
-                                report.renderers_private_mb += priv_mb;
+                                report.renderers_private_ws_mb += m.private_ws_mb;
                                 report.renderer_count += 1;
                             }
-                            ChildRole::Utility => report.utility_private_mb += priv_mb,
+                            ChildRole::Utility => report.utility_private_ws_mb += m.private_ws_mb,
                         }
                     }
                 }
@@ -171,12 +210,16 @@ pub fn sample_process_tree(root_pid: u32) -> MemoryReport {
         }
     }
 
+    report.compressed_or_paged_mb =
+        round1((report.total_private_mb - report.total_private_ws_mb).max(0.0));
+    report.main_private_ws_mb = round1(report.main_private_ws_mb);
     report.main_private_mb = round1(report.main_private_mb);
     report.main_ws_mb = round1(report.main_ws_mb);
-    report.browser_private_mb = round1(report.browser_private_mb);
-    report.gpu_private_mb = round1(report.gpu_private_mb);
-    report.renderers_private_mb = round1(report.renderers_private_mb);
-    report.utility_private_mb = round1(report.utility_private_mb);
+    report.browser_private_ws_mb = round1(report.browser_private_ws_mb);
+    report.gpu_private_ws_mb = round1(report.gpu_private_ws_mb);
+    report.renderers_private_ws_mb = round1(report.renderers_private_ws_mb);
+    report.utility_private_ws_mb = round1(report.utility_private_ws_mb);
+    report.total_private_ws_mb = round1(report.total_private_ws_mb);
     report.total_private_mb = round1(report.total_private_mb);
     report.total_ws_mb = round1(report.total_ws_mb);
 
@@ -219,7 +262,7 @@ fn snapshot_processes() -> Vec<ProcNode> {
     result
 }
 
-fn query_process_memory(pid: u32) -> Option<(f64, f64)> {
+fn query_process_memory(pid: u32) -> Option<ProcMemSample> {
     unsafe {
         let handle = OpenProcess(
             PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ,
@@ -229,6 +272,26 @@ fn query_process_memory(pid: u32) -> Option<(f64, f64)> {
         .or_else(|_| OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid))
         .ok()?;
 
+        let mb = 1024.0 * 1024.0;
+
+        let mut ex2: ProcessMemoryCountersEx2 = zeroed();
+        ex2.cb = size_of::<ProcessMemoryCountersEx2>() as u32;
+        if GetProcessMemoryInfo(
+            handle,
+            (&mut ex2 as *mut ProcessMemoryCountersEx2).cast(),
+            ex2.cb,
+        )
+        .is_ok()
+        {
+            let _ = CloseHandle(handle);
+            return Some(ProcMemSample {
+                private_ws_mb: ex2.private_working_set_size as f64 / mb,
+                private_bytes_mb: ex2.private_usage as f64 / mb,
+                working_set_mb: ex2.working_set_size as f64 / mb,
+            });
+        }
+
+        // Fallback for older Windows builds: EX + NtQueryInformationProcess(ProcessVmCountersEx2)
         let mut pmc: PROCESS_MEMORY_COUNTERS_EX = zeroed();
         pmc.cb = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
         let ok = GetProcessMemoryInfo(
@@ -237,11 +300,30 @@ fn query_process_memory(pid: u32) -> Option<(f64, f64)> {
             pmc.cb,
         )
         .is_ok();
+
+        let mut pws_bytes = pmc.WorkingSetSize;
+        let mut vm2: VmCountersEx2 = zeroed();
+        let mut ret_len = 0u32;
+        if NtQueryInformationProcess(
+            handle,
+            PROCESS_VM_COUNTERS_EX2,
+            (&mut vm2 as *mut VmCountersEx2).cast(),
+            size_of::<VmCountersEx2>() as u32,
+            &mut ret_len,
+        ) == 0
+            && vm2.private_working_set_size > 0
+        {
+            pws_bytes = vm2.private_working_set_size;
+        }
+
         let _ = CloseHandle(handle);
 
         if ok {
-            let mb = 1024.0 * 1024.0;
-            Some((pmc.PrivateUsage as f64 / mb, pmc.WorkingSetSize as f64 / mb))
+            Some(ProcMemSample {
+                private_ws_mb: pws_bytes as f64 / mb,
+                private_bytes_mb: pmc.PrivateUsage as f64 / mb,
+                working_set_mb: pmc.WorkingSetSize as f64 / mb,
+            })
         } else {
             None
         }
@@ -316,14 +398,16 @@ fn append_csv(path: &PathBuf, tabs: usize, report: &MemoryReport) {
     if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
         let _ = writeln!(
             file,
-            "{ts},{tabs},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1}",
-            report.main_private_mb,
-            report.browser_private_mb,
-            report.gpu_private_mb,
-            report.renderers_private_mb,
-            report.utility_private_mb,
+            "{ts},{tabs},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1}",
+            report.main_private_ws_mb,
+            report.browser_private_ws_mb,
+            report.gpu_private_ws_mb,
+            report.renderers_private_ws_mb,
+            report.utility_private_ws_mb,
+            report.total_private_ws_mb,
             report.total_private_mb,
-            report.total_ws_mb
+            report.total_ws_mb,
+            report.compressed_or_paged_mb
         );
     }
 }
