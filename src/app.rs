@@ -1,4 +1,6 @@
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use tao::{event_loop::EventLoopProxy, window::Window};
 use wry::{
@@ -8,6 +10,7 @@ use wry::{
 };
 
 use crate::ipc::{normalize_address_input, PageToRust, RustToUi, UiToRust};
+use crate::memory_monitor::{self, MemoryReport};
 use crate::tab::Tab;
 use crate::tab_manager::TabManager;
 
@@ -19,6 +22,7 @@ pub enum UserEvent {
     UiMessage(UiToRust),
     PageMessage(PageToRust),
     OpenNewTab(String),
+    MemorySnapshot(MemoryReport),
 }
 
 pub struct App {
@@ -27,6 +31,7 @@ pub struct App {
     pub chrome_view: WebView,
     pub tab_manager: TabManager,
     pub proxy: EventLoopProxy<UserEvent>,
+    pub tab_count: Arc<AtomicUsize>,
 }
 
 impl App {
@@ -60,12 +65,17 @@ impl App {
             )
             .build_as_child(&window)?;
 
+        let tab_count = Arc::new(AtomicUsize::new(0));
+        let csv_path = resolve_data_root().join("memory_log.csv");
+        memory_monitor::start_monitor(proxy.clone(), Arc::clone(&tab_count), csv_path);
+
         let mut app = Self {
             window,
             web_context,
             chrome_view,
             tab_manager: TabManager::new(),
             proxy,
+            tab_count,
         };
 
         app.create_tab(Some(DEFAULT_HOME_URL.to_string()), true)?;
@@ -181,6 +191,8 @@ impl App {
 
         let tab = Tab::new(id, target_url, Some(view));
         self.tab_manager.push_tab(tab, activate);
+        self.tab_count
+            .store(self.tab_manager.tabs.len(), Ordering::Relaxed);
         self.sync_ui();
         Ok(id)
     }
@@ -315,10 +327,20 @@ impl App {
 
     fn close_tab_or_reopen(&mut self, id: u32) {
         self.tab_manager.close_tab(id);
+        self.tab_count
+            .store(self.tab_manager.tabs.len(), Ordering::Relaxed);
         if self.tab_manager.tabs.is_empty() {
             let _ = self.create_tab(Some(DEFAULT_HOME_URL.to_string()), true);
         } else {
             self.sync_ui();
+        }
+    }
+
+    pub fn handle_memory_snapshot(&self, report: MemoryReport) {
+        if let Ok(json) = serde_json::to_string(&RustToUi::MemoryUpdate { report }) {
+            let _ = self
+                .chrome_view
+                .evaluate_script(&format!("window.__onRustMessage({json});"));
         }
     }
 
@@ -378,13 +400,15 @@ fn content_rect(width: u32, height: u32) -> Rect {
     }
 }
 
-fn resolve_user_data_dir() -> PathBuf {
+fn resolve_data_root() -> PathBuf {
     if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
-        return PathBuf::from(local_app_data)
-            .join("LiteBrowser")
-            .join("UserData");
+        return PathBuf::from(local_app_data).join("LiteBrowser");
     }
-    std::env::temp_dir().join("lite-browser-userdata")
+    std::env::temp_dir().join("lite-browser")
+}
+
+fn resolve_user_data_dir() -> PathBuf {
+    resolve_data_root().join("UserData")
 }
 
 fn build_chrome_html() -> String {

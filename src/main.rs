@@ -1,5 +1,6 @@
 mod app;
 mod ipc;
+mod memory_monitor;
 mod tab;
 mod tab_manager;
 
@@ -47,6 +48,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 UserEvent::PageMessage(msg) => app.handle_page_message(msg),
                 UserEvent::OpenNewTab(url) => {
                     let _ = app.create_tab(Some(url), true);
+                }
+                UserEvent::MemorySnapshot(report) => {
+                    app.handle_memory_snapshot(report);
                 }
             },
             _ => {}

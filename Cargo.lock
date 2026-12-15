@@ -1230,6 +1230,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tao",
+ "windows 0.58.0",
  "wry",
 ]
 

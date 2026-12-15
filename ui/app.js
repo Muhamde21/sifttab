@@ -6,6 +6,7 @@
   const reloadBtn = document.getElementById("reload-btn");
   const addressForm = document.getElementById("address-form");
   const addressInput = document.getElementById("address-input");
+  const ramBadge = document.getElementById("ram-badge");
   const themeBtn = document.getElementById("theme-btn");
 
   const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
@@ -72,6 +73,14 @@
     } else if (msg.type === "focus_address_bar") {
       addressInput.focus();
       addressInput.select();
+    } else if (msg.type === "memory_update" && msg.report) {
+      const r = msg.report;
+      ramBadge.textContent = "RAM: " + Math.round(r.total_private_mb) + " MB";
+      ramBadge.title =
+        "Private Total: " + r.total_private_mb + " MB (Working Set: " + r.total_ws_mb + " MB)\n" +
+        "Main: " + r.main_private_mb + " MB | Browser: " + r.browser_private_mb + " MB\n" +
+        "GPU: " + r.gpu_private_mb + " MB | Renderers (" + r.renderer_count + "): " + r.renderers_private_mb + " MB\n" +
+        "Utility/Crashpad: " + r.utility_private_mb + " MB | Processes: " + r.process_count;
     }
   };
 

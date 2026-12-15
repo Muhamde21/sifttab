@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::memory_monitor::MemoryReport;
 use crate::tab_manager::TabInfo;
 
 /// Messages sent from the top chrome UI WebView to Rust.
@@ -46,6 +47,9 @@ pub enum RustToUi {
         active_url: String,
     },
     FocusAddressBar,
+    MemoryUpdate {
+        report: MemoryReport,
+    },
 }
 
 /// Converts user address-bar input into a navigable URL or search query.
