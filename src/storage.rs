@@ -30,12 +30,13 @@ pub fn record_history(path: &Path, entries: &mut Vec<HistoryEntry>, url: &str, t
     if url.starts_with("lite://") || url.starts_with("about:") || url.starts_with("data:") {
         return;
     }
+    let clean_url = sanitize_history_url(url);
     let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
     if let Some(last) = entries.last_mut() {
-        if last.url == url {
+        if last.url == clean_url {
             if !title.is_empty() {
                 last.title = title.to_string();
             }
@@ -45,9 +46,9 @@ pub fn record_history(path: &Path, entries: &mut Vec<HistoryEntry>, url: &str, t
         }
     }
     entries.push(HistoryEntry {
-        url: url.to_string(),
+        url: clean_url.clone(),
         title: if title.is_empty() {
-            url.to_string()
+            clean_url
         } else {
             title.to_string()
         },
@@ -58,6 +59,49 @@ pub fn record_history(path: &Path, entries: &mut Vec<HistoryEntry>, url: &str, t
         entries.drain(0..drop_n);
     }
     save_json(path, entries);
+}
+
+/// Strips URL fragments and redacts sensitive query parameters (`token`, `code`, `auth`, `secret`, etc.)
+/// before persisting URLs to disk history.
+pub fn sanitize_history_url(url: &str) -> String {
+    let no_frag = url.split('#').next().unwrap_or(url);
+    let Some((base, query)) = no_frag.split_once('?') else {
+        return no_frag.to_string();
+    };
+    const SENSITIVE_KEYS: &[&str] = &[
+        "token",
+        "access_token",
+        "id_token",
+        "refresh_token",
+        "code",
+        "auth",
+        "key",
+        "api_key",
+        "apikey",
+        "secret",
+        "password",
+        "passwd",
+        "session",
+        "sid",
+        "jwt",
+    ];
+    let filtered: Vec<String> = query
+        .split('&')
+        .filter(|pair| !pair.is_empty())
+        .map(|pair| {
+            let key = pair.split('=').next().unwrap_or("").to_ascii_lowercase();
+            if SENSITIVE_KEYS.contains(&key.as_str()) {
+                format!("{key}=[REDACTED]")
+            } else {
+                pair.to_string()
+            }
+        })
+        .collect();
+    if filtered.is_empty() {
+        base.to_string()
+    } else {
+        format!("{base}?{}", filtered.join("&"))
+    }
 }
 
 pub fn load_bookmarks(path: &Path) -> Vec<Bookmark> {
@@ -154,6 +198,10 @@ mod tests {
         let sugg = suggest_local("rust", &bms, &hist);
         assert_eq!(sugg.len(), 1);
         assert_eq!(sugg[0].1, "https://www.rust-lang.org");
+
+        let clean =
+            sanitize_history_url("https://app.example.com/cb?code=abc123&q=rust#access_token=xyz");
+        assert_eq!(clean, "https://app.example.com/cb?code=[REDACTED]&q=rust");
 
         let _ = fs::remove_dir_all(&dir);
     }

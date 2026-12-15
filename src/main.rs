@@ -42,7 +42,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
-                app.save_session_now();
+                app.shutdown();
                 *control_flow = ControlFlow::Exit;
             }
             Event::WindowEvent {
@@ -53,7 +53,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             Event::UserEvent(user_event) => match user_event {
                 UserEvent::UiMessage(msg) => app.handle_ui_message(msg),
-                UserEvent::PageMessage(msg) => app.handle_page_message(msg),
+                UserEvent::PageMessage {
+                    tab_id,
+                    sender_uri,
+                    msg,
+                } => app.handle_page_message(tab_id, &sender_uri, msg),
                 UserEvent::OpenNewTab(url) => {
                     let _ = app.create_tab(Some(url), true);
                 }

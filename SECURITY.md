@@ -9,10 +9,13 @@ All user data is stored locally under `%LOCALAPPDATA%\LiteBrowser\`:
 - `adblock\`: Cached EasyList/EasyPrivacy filter lists (downloaded over HTTPS only) and serialized `engine.dat`.
 - `settings.json`, `memory_log.csv`, `policy_log.txt`: Configuration and diagnostics.
 
-## 2. IPC & Content Isolation
+## 2. IPC, Navigation & WebView2 Hardening
 - The top chrome UI (`chrome_view`) enforces a strict Content Security Policy (`default-src 'none'`) and uses a dedicated `UiToRust` IPC channel.
-- Web content tabs use a separate `PageToRust` IPC channel and cannot invoke privileged UI/file actions.
-- Dangerous URL schemes (`javascript:`, `file:`) entered in the address bar are blocked and redirected to `lite://newtab`.
+- Web content tabs use a separate `PageToRust` IPC channel where `tab_id` and `sender_uri` (`req.uri()`) are bound natively by Rust, preventing cross-tab spoofing or unauthorized `lite://settings` changes. IPC payloads > 32 KB and form snapshots > 16 KB are dropped.
+- `AreHostObjectsAllowed(false)`, `IsPasswordAutosaveEnabled(false)`, `IsGeneralAutofillEnabled(false)`, `IsBuiltInErrorPageEnabled(true)`, and `TrackingPrevention::Balanced` are enforced on every WebView.
+- `NavigationStarting` and `window.open` handlers block unsafe schemes (`file:`, `javascript:`, `vbscript:`, `ms-msdt:`, etc.) and prevent web pages from opening internal `lite://` pages.
+- Sensitive query parameters (`token`, `access_token`, `code`, `auth`, `secret`, `jwt`, etc.) and URL fragments are redacted before recording into `history.json`.
+- All temporary `.jpg` tab snapshots are removed on wake, tab close, browser startup, and clean shutdown.
 
 ## 3. Clearing All Local Data
 Close Lite Browser and delete `%LOCALAPPDATA%\LiteBrowser\`.

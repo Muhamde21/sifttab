@@ -10,8 +10,8 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST,
 };
 use webview2_com::{
-    take_pwstr, IsDocumentPlayingAudioChangedEventHandler, TrySuspendCompletedHandler,
-    WebResourceRequestedEventHandler,
+    take_pwstr, IsDocumentPlayingAudioChangedEventHandler, NavigationStartingEventHandler,
+    TrySuspendCompletedHandler, WebResourceRequestedEventHandler,
 };
 use windows_core::{w, Interface, PWSTR};
 use wry::{WebView, WebViewExtWindows};
@@ -216,6 +216,8 @@ pub fn apply_webview_settings(view: &WebView) {
     if let Ok(settings) = unsafe { core.Settings() } {
         unsafe {
             let _ = settings.SetIsStatusBarEnabled(false);
+            let _ = settings.SetAreHostObjectsAllowed(false);
+            let _ = settings.SetIsBuiltInErrorPageEnabled(true);
             let _ = settings.SetAreDevToolsEnabled(cfg!(debug_assertions));
             let _ = settings.SetIsZoomControlEnabled(true);
         }
@@ -247,4 +249,29 @@ pub fn browser_version(view: &WebView) -> Option<String> {
     let mut ptr = PWSTR::null();
     unsafe { env.BrowserVersionString(&mut ptr).ok()? };
     Some(take_pwstr(ptr))
+}
+
+/// Blocks navigation to unsafe schemes (`file:`, `vbscript:`, `ms-msdt:`, etc.) inside web pages.
+pub fn attach_navigation_guard(view: &WebView) {
+    let Some(core) = core_webview2(view) else {
+        return;
+    };
+    let handler = NavigationStartingEventHandler::create(Box::new(move |_sender, args| {
+        let Some(args) = args.as_ref() else {
+            return Ok(());
+        };
+        let mut uri_ptr = PWSTR::null();
+        if unsafe { args.Uri(&mut uri_ptr) }.is_ok() {
+            let uri = take_pwstr(uri_ptr);
+            if !crate::ipc::is_safe_navigation_url(&uri) {
+                log::warn!("Blocked unsafe navigation to: {uri}");
+                let _ = unsafe { args.SetCancel(true) };
+            }
+        }
+        Ok(())
+    }));
+    let mut token = 0i64;
+    unsafe {
+        let _ = core.add_NavigationStarting(&handler, &mut token);
+    }
 }

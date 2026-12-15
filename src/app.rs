@@ -31,13 +31,28 @@ const DEFAULT_HOME_URL: &str = "lite://newtab";
 #[derive(Debug)]
 pub enum UserEvent {
     UiMessage(UiToRust),
-    PageMessage(PageToRust),
+    PageMessage {
+        tab_id: u32,
+        sender_uri: String,
+        msg: PageToRust,
+    },
     OpenNewTab(String),
     MemorySnapshot(MemoryReport),
-    SuspendResult { tab_id: u32, ok: bool },
-    AudioStateChanged { tab_id: u32, playing: bool },
-    SnapshotCaptured { tab_id: u32, ok: bool },
-    AdBlocked { tab_id: u32 },
+    SuspendResult {
+        tab_id: u32,
+        ok: bool,
+    },
+    AudioStateChanged {
+        tab_id: u32,
+        playing: bool,
+    },
+    SnapshotCaptured {
+        tab_id: u32,
+        ok: bool,
+    },
+    AdBlocked {
+        tab_id: u32,
+    },
     AdblockListsUpdated,
 }
 
@@ -180,11 +195,6 @@ impl App {
         let view = self.build_tab_webview(id, &target_url, activate)?;
 
         let tab = Tab::new(id, target_url, Some(view));
-        if let Some(v) = &tab.view {
-            webview2_ext::apply_webview_settings(v);
-            webview2_ext::attach_audio_listener(v, id, self.proxy.clone());
-            webview2_ext::attach_adblock_filter(v, id, self.adblocker.clone(), self.proxy.clone());
-        }
         self.tab_manager.push_tab(tab, activate);
         self.tab_count
             .store(self.tab_manager.tabs.len(), Ordering::Relaxed);
@@ -207,50 +217,50 @@ impl App {
         let page_proxy = self.proxy.clone();
         let new_tab_proxy = self.proxy.clone();
 
-        let init_script = format!(
-            r#"
-            (function() {{
-                const TAB_ID = {id};
-                function getFavicon() {{
+        let init_script = r#"
+            (function() {
+                const post = window.ipc && window.ipc.postMessage
+                    ? window.ipc.postMessage.bind(window.ipc)
+                    : null;
+                function getFavicon() {
                     const link = document.querySelector("link[rel~='icon']");
                     if (link && link.href) return link.href;
-                    if (location.protocol === "http:" || location.protocol === "https:") {{
+                    if (location.protocol === "http:" || location.protocol === "https:") {
                         return location.origin + "/favicon.ico";
-                    }}
+                    }
                     return null;
-                }}
-                function sendMeta() {{
-                    try {{
-                        window.ipc.postMessage(JSON.stringify({{
+                }
+                function sendMeta() {
+                    if (!post) return;
+                    try {
+                        post(JSON.stringify({
                             type: "page_meta",
-                            tab_id: TAB_ID,
                             title: document.title || location.href,
                             url: location.href,
                             favicon: getFavicon()
-                        }}));
-                    }} catch (_) {{}}
-                }}
-                window.addEventListener("DOMContentLoaded", () => {{
+                        }));
+                    } catch (_) {}
+                }
+                window.addEventListener("DOMContentLoaded", () => {
                     sendMeta();
-                    try {{
-                        window.ipc.postMessage(JSON.stringify({{
-                            type: "dom_ready",
-                            tab_id: TAB_ID
-                        }}));
-                    }} catch (_) {{}}
+                    if (post) {
+                        try {
+                            post(JSON.stringify({ type: "dom_ready" }));
+                        } catch (_) {}
+                    }
                     const titleEl = document.querySelector("title");
-                    if (titleEl) {{
-                        new MutationObserver(sendMeta).observe(titleEl, {{ childList: true, characterData: true, subtree: true }});
-                    }}
-                }});
+                    if (titleEl) {
+                        new MutationObserver(sendMeta).observe(titleEl, { childList: true, characterData: true, subtree: true });
+                    }
+                });
                 window.addEventListener("load", sendMeta);
-                window.addEventListener("keydown", (e) => {{
+                window.addEventListener("keydown", (e) => {
                     let action = null;
                     let num = null;
-                    if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key >= "1" && e.key <= "9") {{
+                    if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key >= "1" && e.key <= "9") {
                         action = "switch_num";
                         num = parseInt(e.key, 10);
-                    }}
+                    }
                     else if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === "t") action = "new_tab";
                     else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "t") action = "reopen_closed";
                     else if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === "w") action = "close_tab";
@@ -260,16 +270,15 @@ impl App {
                     else if (e.key === "F5" || (e.ctrlKey && e.key.toLowerCase() === "r")) action = "reload";
                     else if (e.altKey && e.key === "ArrowLeft") action = "back";
                     else if (e.altKey && e.key === "ArrowRight") action = "forward";
-                    if (action) {{
+                    if (action && post) {
                         e.preventDefault();
-                        try {{
-                            window.ipc.postMessage(JSON.stringify({{ type: "shortcut", action, num }}));
-                        }} catch (_) {{}}
-                    }}
-                }}, true);
-            }})();
-            "#
-        );
+                        try {
+                            post(JSON.stringify({ type: "shortcut", action, num }));
+                        } catch (_) {}
+                    }
+                }, true);
+            })();
+            "#;
 
         let flags_snapshot = self.settings.experimental_flags.join(" ");
         let runtime_ver = self.runtime_version.clone();
@@ -279,7 +288,7 @@ impl App {
         let bookmarks_html = render_bookmarks_html(&self.bookmarks);
         let settings_html = render_settings_html(&self.settings, last_pws, cache_snapshot);
 
-        WebViewBuilder::with_web_context(&mut self.web_context)
+        let view = WebViewBuilder::with_web_context(&mut self.web_context)
             .with_bounds(content_rect(logical.width, logical.height))
             .with_custom_protocol("lite".into(), move |_webview_id, req| {
                 let uri = req.uri().to_string();
@@ -315,24 +324,43 @@ impl App {
             })
             .with_url(target_url)
             .with_visible(visible)
-            .with_initialization_script(&init_script)
-            .with_ipc_handler(
-                move |req| match serde_json::from_str::<PageToRust>(req.body()) {
+            .with_initialization_script(init_script)
+            .with_ipc_handler(move |req| {
+                if req.body().len() > 32 * 1024 {
+                    log::warn!("Dropped oversized page IPC payload ({} bytes)", req.body().len());
+                    return;
+                }
+                let sender_uri = req.uri().to_string();
+                match serde_json::from_str::<PageToRust>(req.body()) {
                     Ok(msg) => {
-                        if let Err(err) = page_proxy.send_event(UserEvent::PageMessage(msg)) {
+                        if let Err(err) = page_proxy.send_event(UserEvent::PageMessage {
+                            tab_id: id,
+                            sender_uri,
+                            msg,
+                        }) {
                             log::warn!("Failed to forward page IPC event: {err}");
                         }
                     }
                     Err(err) => log::warn!("Invalid page IPC JSON: {err}"),
-                },
-            )
+                }
+            })
             .with_new_window_req_handler(move |url| {
-                if let Err(err) = new_tab_proxy.send_event(UserEvent::OpenNewTab(url)) {
-                    log::warn!("Failed to open new tab from window.open: {err}");
+                if crate::ipc::is_allowed_external_new_tab(&url) {
+                    if let Err(err) = new_tab_proxy.send_event(UserEvent::OpenNewTab(url)) {
+                        log::warn!("Failed to open new tab from window.open: {err}");
+                    }
+                } else {
+                    log::warn!("Blocked window.open to non-http(s) URL: {url}");
                 }
                 false
             })
-            .build_as_child(&self.window)
+            .build_as_child(&self.window)?;
+
+        webview2_ext::apply_webview_settings(&view);
+        webview2_ext::attach_navigation_guard(&view);
+        webview2_ext::attach_audio_listener(&view, id, self.proxy.clone());
+        webview2_ext::attach_adblock_filter(&view, id, self.adblocker.clone(), self.proxy.clone());
+        Ok(view)
     }
 
     pub fn handle_ui_message(&mut self, msg: UiToRust) {
@@ -448,40 +476,40 @@ impl App {
         }
     }
 
-    pub fn handle_page_message(&mut self, msg: PageToRust) {
+    pub fn handle_page_message(&mut self, tab_id: u32, sender_uri: &str, msg: PageToRust) {
         match msg {
             PageToRust::PageMeta {
-                tab_id,
                 title,
                 url,
                 favicon,
             } => {
+                let bounded_title: String = title.chars().take(512).collect();
+                let bounded_url: String = url.chars().take(4096).collect();
                 if let Some(tab) = self.tab_manager.get_mut(tab_id) {
-                    if !title.is_empty() {
-                        tab.title = title.clone();
+                    if !bounded_title.is_empty() {
+                        tab.title = bounded_title.clone();
                     }
-                    if !url.is_empty() {
-                        tab.url = url.clone();
+                    if !bounded_url.is_empty() {
+                        tab.url = bounded_url.clone();
                     }
                     if favicon.is_some() {
                         tab.favicon = favicon;
                     }
-                    if !url.is_empty() {
+                    if !bounded_url.is_empty() {
                         storage::record_history(
                             &self.history_path,
                             &mut self.history,
-                            &url,
-                            &title,
+                            &bounded_url,
+                            &bounded_title,
                         );
                     }
                     self.sync_ui();
                 }
             }
-            PageToRust::DomReady { tab_id } => {
+            PageToRust::DomReady => {
                 self.finish_wake_tab(tab_id);
             }
             PageToRust::SleepState {
-                tab_id,
                 sx,
                 sy,
                 has_password,
@@ -490,51 +518,59 @@ impl App {
                 if let Some(tab) = self.tab_manager.get_mut(tab_id) {
                     tab.scroll_x = sx;
                     tab.scroll_y = sy;
-                    tab.form_state_json = if has_password { None } else { Some(form_json) };
+                    tab.form_state_json = if has_password || form_json.len() > 16 * 1024 {
+                        None
+                    } else {
+                        Some(form_json)
+                    };
                 }
             }
-            PageToRust::Shortcut { action, num } => match action.as_str() {
-                "switch_num" => {
-                    if let Some(n) = num {
-                        if let Some(id) = self.tab_manager.switch_to_number(n) {
+            PageToRust::Shortcut { action, num } => {
+                if self.tab_manager.active_id != Some(tab_id) {
+                    return;
+                }
+                match action.as_str() {
+                    "switch_num" => {
+                        if let Some(n) = num {
+                            if let Some(id) = self.tab_manager.switch_to_number(n) {
+                                self.wake_if_sleeping(id);
+                                self.sync_ui();
+                            }
+                        }
+                    }
+                    "new_tab" => {
+                        let _ = self.create_tab(None, true);
+                    }
+                    "reopen_closed" => {
+                        if let Some(url) = self.tab_manager.pop_closed_url() {
+                            let _ = self.create_tab(Some(url), true);
+                        }
+                    }
+                    "close_tab" => {
+                        if let Some(id) = self.tab_manager.active_id {
+                            self.close_tab_or_reopen(id);
+                        }
+                    }
+                    "next_tab" => {
+                        if let Some(id) = self.tab_manager.next_tab() {
                             self.wake_if_sleeping(id);
                             self.sync_ui();
                         }
                     }
-                }
-                "new_tab" => {
-                    let _ = self.create_tab(None, true);
-                }
-                "reopen_closed" => {
-                    if let Some(url) = self.tab_manager.pop_closed_url() {
-                        let _ = self.create_tab(Some(url), true);
+                    "prev_tab" => {
+                        if let Some(id) = self.tab_manager.prev_tab() {
+                            self.wake_if_sleeping(id);
+                            self.sync_ui();
+                        }
                     }
+                    "focus_address" => self.focus_address_bar(),
+                    "reload" => self.handle_ui_message(UiToRust::Reload),
+                    "back" => self.handle_ui_message(UiToRust::Back),
+                    "forward" => self.handle_ui_message(UiToRust::Forward),
+                    _ => {}
                 }
-                "close_tab" => {
-                    if let Some(id) = self.tab_manager.active_id {
-                        self.close_tab_or_reopen(id);
-                    }
-                }
-                "next_tab" => {
-                    if let Some(id) = self.tab_manager.next_tab() {
-                        self.wake_if_sleeping(id);
-                        self.sync_ui();
-                    }
-                }
-                "prev_tab" => {
-                    if let Some(id) = self.tab_manager.prev_tab() {
-                        self.wake_if_sleeping(id);
-                        self.sync_ui();
-                    }
-                }
-                "focus_address" => self.focus_address_bar(),
-                "reload" => self.handle_ui_message(UiToRust::Reload),
-                "back" => self.handle_ui_message(UiToRust::Back),
-                "forward" => self.handle_ui_message(UiToRust::Forward),
-                _ => {}
-            },
+            }
             PageToRust::SaveSettings {
-                tab_id,
                 budget_mb,
                 soft_limit_mb,
                 hard_limit_mb,
@@ -544,12 +580,9 @@ impl App {
                 adblock_enabled,
                 search_engine,
             } => {
-                let is_settings_tab = self
-                    .tab_manager
-                    .tabs
-                    .iter()
-                    .any(|t| t.id == tab_id && t.url.starts_with("lite://settings"));
-                if is_settings_tab {
+                let is_settings_origin = sender_uri.starts_with("lite://settings")
+                    && self.tab_manager.active_id == Some(tab_id);
+                if is_settings_origin {
                     self.settings.budget_mb = budget_mb.clamp(200.0, 4096.0);
                     self.settings.soft_limit_mb = soft_limit_mb.clamp(150.0, 3500.0);
                     self.settings.hard_limit_mb = hard_limit_mb.clamp(200.0, 4000.0);
@@ -561,19 +594,24 @@ impl App {
                     *self.adblocker.enabled.borrow_mut() = adblock_enabled;
                     self.settings.save(&self.settings_path);
                     self.sync_ui();
+                } else {
+                    log::warn!(
+                        "Blocked unauthorized save_settings IPC from tab {tab_id} ({sender_uri})"
+                    );
                 }
             }
-            PageToRust::ResetSettings { tab_id } => {
-                let is_settings_tab = self
-                    .tab_manager
-                    .tabs
-                    .iter()
-                    .any(|t| t.id == tab_id && t.url.starts_with("lite://settings"));
-                if is_settings_tab {
+            PageToRust::ResetSettings => {
+                let is_settings_origin = sender_uri.starts_with("lite://settings")
+                    && self.tab_manager.active_id == Some(tab_id);
+                if is_settings_origin {
                     self.settings = Settings::default();
                     *self.adblocker.enabled.borrow_mut() = self.settings.adblock_enabled;
                     self.settings.save(&self.settings_path);
                     self.sync_ui();
+                } else {
+                    log::warn!(
+                        "Blocked unauthorized reset_settings IPC from tab {tab_id} ({sender_uri})"
+                    );
                 }
             }
         }
@@ -907,27 +945,24 @@ impl App {
 
         let sensitive = snapshot::is_sensitive_url(&tab.url);
         if let Some(view) = &tab.view {
-            let extract_js = format!(
-                r#"(function() {{
-                    try {{
+            let extract_js = r#"(function() {
+                    try {
                         const hasPwd = !!document.querySelector('input[type=password]');
                         const f = [...document.querySelectorAll('input,textarea,select')]
                             .filter(e => e.type !== 'password' && !(e.autocomplete || '').toLowerCase().startsWith('cc-'))
                             .slice(0, 60)
-                            .map(e => ({{ k: e.name || e.id || '', v: e.value || '', c: !!e.checked }}))
+                            .map(e => ({ k: e.name || e.id || '', v: e.value || '', c: !!e.checked }))
                             .filter(x => x.k);
-                        window.ipc.postMessage(JSON.stringify({{
+                        window.ipc.postMessage(JSON.stringify({
                             type: "sleep_state",
-                            tab_id: {id},
                             sx: window.scrollX || 0,
                             sy: window.scrollY || 0,
                             has_password: hasPwd,
                             form_json: JSON.stringify(f)
-                        }}));
-                    }} catch (_) {{}}
-                }})();"#
-            );
-            let _ = view.evaluate_script(&extract_js);
+                        }));
+                    } catch (_) {}
+                })();"#;
+            let _ = view.evaluate_script(extract_js);
 
             if !sensitive && tab.state == TabState::Live && Some(id) == active_id {
                 let out_path = snapshot::snapshot_path(&self.cache_dir, id);
@@ -984,13 +1019,6 @@ impl App {
         }
 
         if let Ok(view) = self.build_tab_webview(id, &url, false) {
-            webview2_ext::attach_audio_listener(&view, id, self.proxy.clone());
-            webview2_ext::attach_adblock_filter(
-                &view,
-                id,
-                self.adblocker.clone(),
-                self.proxy.clone(),
-            );
             if let Some(tab) = self.tab_manager.get_mut(id) {
                 tab.view = Some(view);
                 tab.prewaking = true;
@@ -1060,13 +1088,6 @@ impl App {
 
         match self.build_tab_webview(id, &url, false) {
             Ok(view) => {
-                webview2_ext::attach_audio_listener(&view, id, self.proxy.clone());
-                webview2_ext::attach_adblock_filter(
-                    &view,
-                    id,
-                    self.adblocker.clone(),
-                    self.proxy.clone(),
-                );
                 if let Some(tab) = self.tab_manager.get_mut(id) {
                     tab.view = Some(view);
                     tab.state = TabState::Live;
@@ -1233,16 +1254,7 @@ impl App {
             let is_active = Some(st.id) == active_target;
             let view = if is_active {
                 match self.build_tab_webview(st.id, &st.url, true) {
-                    Ok(v) => {
-                        webview2_ext::attach_audio_listener(&v, st.id, self.proxy.clone());
-                        webview2_ext::attach_adblock_filter(
-                            &v,
-                            st.id,
-                            self.adblocker.clone(),
-                            self.proxy.clone(),
-                        );
-                        Some(v)
-                    }
+                    Ok(v) => Some(v),
                     Err(err) => {
                         log::warn!("Failed to restore active tab {}: {err}", st.id);
                         None
@@ -1276,6 +1288,11 @@ impl App {
             self.tab_manager.tabs.len().saturating_sub(1)
         );
         true
+    }
+
+    pub fn shutdown(&mut self) {
+        self.save_session_now();
+        snapshot::cleanup_all_snapshots(&self.cache_dir);
     }
 
     pub fn save_session_now(&mut self) {
@@ -1469,7 +1486,7 @@ button.sec{{background:#3d4048;}}
 document.getElementById('engine').value = '{}';
 function save() {{
   window.ipc.postMessage(JSON.stringify({{
-    type:'save_settings', tab_id: 1,
+    type:'save_settings',
     budget_mb: +document.getElementById('budget').value,
     soft_limit_mb: +document.getElementById('soft').value,
     hard_limit_mb: +document.getElementById('hard').value,
@@ -1482,7 +1499,7 @@ function save() {{
   document.getElementById('msg').textContent = 'Saved!';
 }}
 function reset() {{
-  window.ipc.postMessage(JSON.stringify({{ type:'reset_settings', tab_id: 1 }}));
+  window.ipc.postMessage(JSON.stringify({{ type:'reset_settings' }}));
   location.reload();
 }}
 </script></body></html>"#,

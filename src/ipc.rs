@@ -30,20 +30,18 @@ pub enum UiToRust {
 }
 
 /// Messages sent from content pages (initialization script) to Rust.
+/// Note: `tab_id` and `sender_uri` are bound natively on the Rust side in `with_ipc_handler`
+/// so a webpage can never spoof another tab's ID or an internal `lite://` origin.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum PageToRust {
     PageMeta {
-        tab_id: u32,
         title: String,
         url: String,
         favicon: Option<String>,
     },
-    DomReady {
-        tab_id: u32,
-    },
+    DomReady,
     SleepState {
-        tab_id: u32,
         sx: f64,
         sy: f64,
         has_password: bool,
@@ -54,7 +52,6 @@ pub enum PageToRust {
         num: Option<u8>,
     },
     SaveSettings {
-        tab_id: u32,
         budget_mb: f64,
         soft_limit_mb: f64,
         hard_limit_mb: f64,
@@ -64,9 +61,7 @@ pub enum PageToRust {
         adblock_enabled: bool,
         search_engine: String,
     },
-    ResetSettings {
-        tab_id: u32,
-    },
+    ResetSettings,
 }
 
 /// State sync payload sent from Rust to the top chrome UI WebView.
@@ -105,6 +100,8 @@ pub fn normalize_address_input_with_engine(raw: &str, engine: &str) -> String {
     }
     if trimmed.to_ascii_lowercase().starts_with("javascript:")
         || trimmed.to_ascii_lowercase().starts_with("file:")
+        || trimmed.to_ascii_lowercase().starts_with("vbscript:")
+        || trimmed.to_ascii_lowercase().starts_with("data:")
     {
         return String::from("lite://newtab");
     }
@@ -131,4 +128,49 @@ pub fn normalize_address_input_with_engine(raw: &str, engine: &str) -> String {
 
 pub fn normalize_address_input(raw: &str) -> String {
     normalize_address_input_with_engine(raw, "duckduckgo")
+}
+
+/// Validates URLs allowed for `window.open` / `target=_blank` from web pages.
+/// Blocks dangerous schemes (`file:`, `javascript:`, `vbscript:`, `ms-msdt:`) and internal `lite://` pages.
+pub fn is_allowed_external_new_tab(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    lower.starts_with("https://") || lower.starts_with("http://")
+}
+
+/// Validates top-level navigation targets inside WebView2.
+pub fn is_safe_navigation_url(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    lower.starts_with("https://")
+        || lower.starts_with("http://")
+        || lower.starts_with("lite://")
+        || lower == "about:blank"
+        || lower.starts_with("data:text/html")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dangerous_schemes_are_blocked() {
+        assert_eq!(
+            normalize_address_input("javascript:alert(1)"),
+            "lite://newtab"
+        );
+        assert_eq!(
+            normalize_address_input("file:///C:/Windows/win.ini"),
+            "lite://newtab"
+        );
+        assert_eq!(
+            normalize_address_input("vbscript:msgbox(1)"),
+            "lite://newtab"
+        );
+        assert!(!is_allowed_external_new_tab("lite://settings"));
+        assert!(!is_allowed_external_new_tab("file:///C:/secret.txt"));
+        assert!(!is_allowed_external_new_tab("javascript:void(0)"));
+        assert!(is_allowed_external_new_tab("https://example.com"));
+        assert!(!is_safe_navigation_url("file:///C:/Windows/System32"));
+        assert!(!is_safe_navigation_url("ms-msdt:/id"));
+        assert!(is_safe_navigation_url("lite://settings"));
+    }
 }
