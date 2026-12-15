@@ -12,6 +12,7 @@
 | 2026-12-15 | Step 5 (Before) | 20 (مواقع حقيقية) | 20/0/0 | 18.2 (PWS) | 377.2 (PWS) | 847.2 (PWS) | 1369.5 Private WS / 1859.8 Private / 2877.1 WS | ذروة 20 تبويب قبل النوم (Compressed/Paged: 490.3 MB) |
 | 2026-12-15 | Step 5 (After) | 20 (مواقع حقيقية) | 2/5/13 | 5.0 (PWS) | 202.1 (PWS) | 292.8 (PWS) | 610.0 Private WS / 823.9 Private / 1381.9 WS | توفير -759.5 MB Private WS (-55.5%) و -1035.9 MB Private Bytes (-55.7%)، مع بقاء 2 Live و5 Suspended |
 | 2026-12-15 | Step 6 (Auto Policy) | 20 (مواقع حقيقية) | 7/3/10 | 4.3 (PWS) | 83.5 (PWS) | 229.5 (PWS) | **399.8 Private WS** / 623.8 Private / 1015.7 WS | استقرت الميزانية تلقائياً تحت 500MB (من ذروة 723.8 إلى 399.8 MB PWS) عبر 10 sleep + 3 suspend دون أي تذبذب |
+| 2026-12-15 | Edge 159 (Baseline) | 20 (نفس المواقع) | - | - | - | - | **1089.0 Private WS** / 1587.2 Private / 2742.6 WS | 42 عملية `msedge.exe` بملف معزول — Lite وفّر **-63.3% Private WS** مقارنة بـ Edge |
 
 ## قياس زمن الرجوع
 
