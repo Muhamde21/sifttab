@@ -18,6 +18,7 @@ pub struct Settings {
     pub adblock_enabled: bool,
     pub adblock_whitelist: Vec<String>,
     pub experimental_flags: Vec<String>,
+    pub search_engine: String,
 }
 
 impl Default for Settings {
@@ -38,6 +39,7 @@ impl Default for Settings {
                 String::from("--disable-background-networking"),
                 String::from("--autoplay-policy=document-user-activation-required"),
             ],
+            search_engine: String::from("duckduckgo"),
         }
     }
 }

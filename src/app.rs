@@ -13,11 +13,14 @@ use wry::{
 };
 
 use crate::adblock::{self, Adblocker};
-use crate::ipc::{normalize_address_input, PageToRust, RustToUi, UiToRust};
+use crate::ipc::{
+    normalize_address_input, normalize_address_input_with_engine, PageToRust, RustToUi, UiToRust,
+};
 use crate::memory_monitor::{self, MemoryReport};
 use crate::session::{self, SavedSession, SavedTab, SESSION_VERSION};
 use crate::settings::Settings;
 use crate::snapshot;
+use crate::storage::{self, Bookmark, HistoryEntry};
 use crate::tab::{Tab, TabState};
 use crate::tab_manager::TabManager;
 use crate::webview2_ext::{self, MemoryTarget};
@@ -53,6 +56,11 @@ pub struct App {
     pub last_session_save: Instant,
     pub settings: Settings,
     pub settings_path: PathBuf,
+    pub history_path: PathBuf,
+    pub bookmarks_path: PathBuf,
+    pub history: Vec<HistoryEntry>,
+    pub bookmarks: Vec<Bookmark>,
+    pub zoom_level: f64,
     pub runtime_version: String,
     pub adblocker: Adblocker,
     pub policy_cooldown: u8,
@@ -99,6 +107,10 @@ impl App {
         let tab_count = Arc::new(AtomicUsize::new(0));
         let data_root = resolve_data_root();
         let settings_path = data_root.join("settings.json");
+        let history_path = data_root.join("history.json");
+        let bookmarks_path = data_root.join("bookmarks.json");
+        let history = storage::load_history(&history_path);
+        let bookmarks = storage::load_bookmarks(&bookmarks_path);
         let settings = Settings::load_or_create(&settings_path);
         if !settings.experimental_flags.is_empty() {
             let joined = settings.experimental_flags.join(" ");
@@ -136,6 +148,11 @@ impl App {
             last_session_save: Instant::now(),
             settings,
             settings_path,
+            history_path,
+            bookmarks_path,
+            history,
+            bookmarks,
+            zoom_level: 1.0,
             runtime_version,
             adblocker,
             policy_cooldown: 0,
@@ -258,6 +275,8 @@ impl App {
         let runtime_ver = self.runtime_version.clone();
         let cache_snapshot = self.tab_manager.tabs.len();
         let last_pws = self.last_private_ws_mb;
+        let history_html = render_history_html(&self.history);
+        let bookmarks_html = render_bookmarks_html(&self.bookmarks);
 
         WebViewBuilder::with_web_context(&mut self.web_context)
             .with_bounds(content_rect(logical.width, logical.height))
@@ -265,6 +284,10 @@ impl App {
                 let uri = req.uri().to_string();
                 let body = if uri.contains("newtab") {
                     include_str!("../ui/newtab.html").as_bytes().to_vec()
+                } else if uri.contains("history") {
+                    history_html.as_bytes().to_vec()
+                } else if uri.contains("bookmarks") {
+                    bookmarks_html.as_bytes().to_vec()
                 } else if uri.contains("diagnostics") {
                     format!(
                         "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Lite Diagnostics</title>\
@@ -333,7 +356,7 @@ impl App {
                 }
             }
             UiToRust::Navigate { input } => {
-                let url = normalize_address_input(&input);
+                let url = normalize_address_input_with_engine(&input, &self.settings.search_engine);
                 if let Some(active) = self
                     .tab_manager
                     .active_id
@@ -391,6 +414,34 @@ impl App {
             UiToRust::ToggleWhitelist => {
                 self.toggle_active_whitelist();
             }
+            UiToRust::ToggleBookmark => {
+                self.toggle_active_bookmark();
+            }
+            UiToRust::FindInPage { query } => {
+                if let Some(view) = self.tab_manager.active().and_then(|t| t.view.as_ref()) {
+                    if let Ok(q_json) = serde_json::to_string(&query) {
+                        let _ = view.evaluate_script(&format!("window.find({q_json});"));
+                    }
+                }
+            }
+            UiToRust::Zoom { delta, reset } => {
+                if reset {
+                    self.zoom_level = 1.0;
+                } else {
+                    self.zoom_level = (self.zoom_level + delta).clamp(0.5, 2.5);
+                }
+                if let Some(view) = self.tab_manager.active().and_then(|t| t.view.as_ref()) {
+                    let _ = view.zoom(self.zoom_level);
+                }
+            }
+            UiToRust::AddressQuery { query } => {
+                let items = storage::suggest_local(&query, &self.bookmarks, &self.history);
+                if let Ok(json) = serde_json::to_string(&RustToUi::Suggestions { items }) {
+                    let _ = self
+                        .chrome_view
+                        .evaluate_script(&format!("window.__onRustMessage({json});"));
+                }
+            }
         }
     }
 
@@ -404,13 +455,21 @@ impl App {
             } => {
                 if let Some(tab) = self.tab_manager.get_mut(tab_id) {
                     if !title.is_empty() {
-                        tab.title = title;
+                        tab.title = title.clone();
                     }
                     if !url.is_empty() {
-                        tab.url = url;
+                        tab.url = url.clone();
                     }
                     if favicon.is_some() {
                         tab.favicon = favicon;
+                    }
+                    if !url.is_empty() {
+                        storage::record_history(
+                            &self.history_path,
+                            &mut self.history,
+                            &url,
+                            &title,
+                        );
                     }
                     self.sync_ui();
                 }
@@ -1075,6 +1134,18 @@ impl App {
         }
     }
 
+    fn toggle_active_bookmark(&mut self) {
+        let Some((url, title)) = self
+            .tab_manager
+            .active()
+            .map(|t| (t.url.clone(), t.title.clone()))
+        else {
+            return;
+        };
+        storage::toggle_bookmark(&self.bookmarks_path, &mut self.bookmarks, &url, &title);
+        self.sync_ui();
+    }
+
     fn toggle_active_whitelist(&mut self) {
         let Some(url) = self.tab_manager.active().map(|t| t.url.clone()) else {
             return;
@@ -1247,11 +1318,13 @@ impl App {
                     .any(|w| w.eq_ignore_ascii_case(&host))
             })
             .unwrap_or(false);
+        let active_bookmarked = self.bookmarks.iter().any(|b| b.url == active_url);
         let payload = RustToUi::SyncState {
             tabs: self.tab_manager.ui_state(),
             active_url,
             active_blocked,
             active_whitelisted,
+            active_bookmarked,
         };
         if let Ok(json) = serde_json::to_string(&payload) {
             let _ = self
@@ -1309,6 +1382,50 @@ fn resolve_data_root() -> PathBuf {
 
 fn resolve_user_data_dir() -> PathBuf {
     resolve_data_root().join("UserData")
+}
+
+fn render_history_html(entries: &[HistoryEntry]) -> String {
+    let mut rows = String::new();
+    for e in entries.iter().rev().take(200) {
+        rows.push_str(&format!(
+            "<li><a href='{}'>{}</a> <small>{}</small></li>",
+            escape_html(&e.url),
+            escape_html(&e.title),
+            escape_html(&e.url)
+        ));
+    }
+    format!(
+        "<!DOCTYPE html><html><head><meta charset='utf-8'><title>History</title>\
+        <style>body{{font-family:'Segoe UI',sans-serif;padding:24px;background:#1e2024;color:#f2f4f8;}}\
+        a{{color:#4cc2ff;text-decoration:none;}} li{{margin:8px 0;}} small{{color:#9aa0ab;}}</style></head>\
+        <body><h2>History</h2><ul>{rows}</ul></body></html>"
+    )
+}
+
+fn render_bookmarks_html(bookmarks: &[Bookmark]) -> String {
+    let mut rows = String::new();
+    for b in bookmarks.iter().rev() {
+        rows.push_str(&format!(
+            "<li><a href='{}'>{}</a> <small>{}</small></li>",
+            escape_html(&b.url),
+            escape_html(&b.title),
+            escape_html(&b.url)
+        ));
+    }
+    format!(
+        "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Bookmarks</title>\
+        <style>body{{font-family:'Segoe UI',sans-serif;padding:24px;background:#1e2024;color:#f2f4f8;}}\
+        a{{color:#4cc2ff;text-decoration:none;}} li{{margin:8px 0;}} small{{color:#9aa0ab;}}</style></head>\
+        <body><h2>Bookmarks</h2><ul>{rows}</ul></body></html>"
+    )
+}
+
+fn escape_html(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
 }
 
 fn build_chrome_html() -> String {

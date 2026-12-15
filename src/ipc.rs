@@ -23,6 +23,10 @@ pub enum UiToRust {
     PrewakeHover { id: u32 },
     ClearCache,
     ToggleWhitelist,
+    ToggleBookmark,
+    FindInPage { query: String },
+    Zoom { delta: f64, reset: bool },
+    AddressQuery { query: String },
 }
 
 /// Messages sent from content pages (initialization script) to Rust.
@@ -60,16 +64,20 @@ pub enum RustToUi {
         active_url: String,
         active_blocked: u32,
         active_whitelisted: bool,
+        active_bookmarked: bool,
     },
     FocusAddressBar,
     MemoryUpdate {
         report: MemoryReport,
         heavy_warning: bool,
     },
+    Suggestions {
+        items: Vec<(String, String)>,
+    },
 }
 
 /// Converts user address-bar input into a navigable URL or search query.
-pub fn normalize_address_input(raw: &str) -> String {
+pub fn normalize_address_input_with_engine(raw: &str, engine: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return String::from("lite://newtab");
@@ -94,5 +102,14 @@ pub fn normalize_address_input(raw: &str) -> String {
             _ => format!("%{b:02X}"),
         })
         .collect();
-    format!("https://duckduckgo.com/?q={encoded}")
+    match engine {
+        "google" => format!("https://www.google.com/search?q={encoded}"),
+        "bing" => format!("https://www.bing.com/search?q={encoded}"),
+        "brave" => format!("https://search.brave.com/search?q={encoded}"),
+        _ => format!("https://duckduckgo.com/?q={encoded}"),
+    }
+}
+
+pub fn normalize_address_input(raw: &str) -> String {
+    normalize_address_input_with_engine(raw, "duckduckgo")
 }

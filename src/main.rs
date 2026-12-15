@@ -5,6 +5,7 @@ mod memory_monitor;
 mod session;
 mod settings;
 mod snapshot;
+mod storage;
 mod tab;
 mod tab_manager;
 mod webview2_ext;

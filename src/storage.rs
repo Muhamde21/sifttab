@@ -1,0 +1,160 @@
+use std::fs;
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+const MAX_HISTORY_ENTRIES: usize = 2000;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct HistoryEntry {
+    pub url: String,
+    pub title: String,
+    pub visited_at: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Bookmark {
+    pub url: String,
+    pub title: String,
+}
+
+pub fn load_history(path: &Path) -> Vec<HistoryEntry> {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+pub fn record_history(path: &Path, entries: &mut Vec<HistoryEntry>, url: &str, title: &str) {
+    if url.starts_with("lite://") || url.starts_with("about:") || url.starts_with("data:") {
+        return;
+    }
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if let Some(last) = entries.last_mut() {
+        if last.url == url {
+            if !title.is_empty() {
+                last.title = title.to_string();
+            }
+            last.visited_at = ts;
+            save_json(path, entries);
+            return;
+        }
+    }
+    entries.push(HistoryEntry {
+        url: url.to_string(),
+        title: if title.is_empty() {
+            url.to_string()
+        } else {
+            title.to_string()
+        },
+        visited_at: ts,
+    });
+    if entries.len() > MAX_HISTORY_ENTRIES {
+        let drop_n = entries.len() - MAX_HISTORY_ENTRIES;
+        entries.drain(0..drop_n);
+    }
+    save_json(path, entries);
+}
+
+pub fn load_bookmarks(path: &Path) -> Vec<Bookmark> {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+pub fn toggle_bookmark(path: &Path, bookmarks: &mut Vec<Bookmark>, url: &str, title: &str) -> bool {
+    if let Some(pos) = bookmarks.iter().position(|b| b.url == url) {
+        bookmarks.remove(pos);
+        save_json(path, bookmarks);
+        false
+    } else {
+        bookmarks.push(Bookmark {
+            url: url.to_string(),
+            title: if title.is_empty() {
+                url.to_string()
+            } else {
+                title.to_string()
+            },
+        });
+        save_json(path, bookmarks);
+        true
+    }
+}
+
+pub fn suggest_local(
+    query: &str,
+    bookmarks: &[Bookmark],
+    history: &[HistoryEntry],
+) -> Vec<(String, String)> {
+    let q = query.trim().to_ascii_lowercase();
+    if q.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for b in bookmarks.iter().rev() {
+        if b.url.to_ascii_lowercase().contains(&q) || b.title.to_ascii_lowercase().contains(&q) {
+            out.push((b.title.clone(), b.url.clone()));
+            if out.len() >= 6 {
+                return out;
+            }
+        }
+    }
+    for h in history.iter().rev() {
+        if (h.url.to_ascii_lowercase().contains(&q) || h.title.to_ascii_lowercase().contains(&q))
+            && !out.iter().any(|(_, u)| u == &h.url)
+        {
+            out.push((h.title.clone(), h.url.clone()));
+            if out.len() >= 6 {
+                return out;
+            }
+        }
+    }
+    out
+}
+
+fn save_json<T: Serialize>(path: &Path, data: &T) {
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string(data) {
+        let _ = fs::write(path, json);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bookmarks_history_and_suggestions_work() {
+        let dir = std::env::temp_dir().join("lite_storage_test");
+        let _ = fs::remove_dir_all(&dir);
+        let h_path = dir.join("history.json");
+        let b_path = dir.join("bookmarks.json");
+
+        let mut hist = Vec::new();
+        record_history(&h_path, &mut hist, "https://www.rust-lang.org", "Rust");
+        record_history(&h_path, &mut hist, "lite://newtab", "New Tab");
+        assert_eq!(hist.len(), 1);
+
+        let mut bms = Vec::new();
+        assert!(toggle_bookmark(
+            &b_path,
+            &mut bms,
+            "https://docs.rs",
+            "Docs.rs"
+        ));
+        assert_eq!(bms.len(), 1);
+
+        let sugg = suggest_local("rust", &bms, &hist);
+        assert_eq!(sugg.len(), 1);
+        assert_eq!(sugg[0].1, "https://www.rust-lang.org");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

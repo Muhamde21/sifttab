@@ -6,6 +6,12 @@
   const reloadBtn = document.getElementById("reload-btn");
   const addressForm = document.getElementById("address-form");
   const addressInput = document.getElementById("address-input");
+  const secIcon = document.getElementById("sec-icon");
+  const starBtn = document.getElementById("star-btn");
+  const findBar = document.getElementById("find-bar");
+  const findInput = document.getElementById("find-input");
+  const findClose = document.getElementById("find-close");
+  const suggestionsEl = document.getElementById("suggestions");
   const adblockBadge = document.getElementById("adblock-badge");
   const ramBadge = document.getElementById("ram-badge");
   const heavyBadge = document.getElementById("heavy-badge");
@@ -97,6 +103,24 @@
       const blocked = msg.active_blocked || 0;
       adblockBadge.textContent = msg.active_whitelisted ? "Adblock: Off" : ("Blocked: " + blocked);
       adblockBadge.classList.toggle("whitelisted", !!msg.active_whitelisted);
+      starBtn.textContent = msg.active_bookmarked ? "★" : "☆";
+      const u = msg.active_url || "";
+      secIcon.textContent = u.startsWith("https://") ? "🔒" : (u.startsWith("http://") ? "⚠" : "•");
+    } else if (msg.type === "suggestions") {
+      suggestionsEl.innerHTML = "";
+      const items = msg.items || [];
+      suggestionsEl.hidden = items.length === 0;
+      for (const [title, url] of items) {
+        const div = document.createElement("div");
+        div.className = "suggestion-item";
+        div.textContent = title + " — " + url;
+        div.addEventListener("mousedown", (e) => {
+          e.preventDefault();
+          suggestionsEl.hidden = true;
+          send({ type: "navigate", input: url });
+        });
+        suggestionsEl.appendChild(div);
+      }
     } else if (msg.type === "focus_address_bar") {
       addressInput.focus();
       addressInput.select();
@@ -119,6 +143,14 @@
   forwardBtn.addEventListener("click", () => send({ type: "forward" }));
   reloadBtn.addEventListener("click", () => send({ type: "reload" }));
   adblockBadge.addEventListener("click", () => send({ type: "toggle_whitelist" }));
+  starBtn.addEventListener("click", () => send({ type: "toggle_bookmark" }));
+  addressInput.addEventListener("input", () => send({ type: "address_query", query: addressInput.value }));
+  addressInput.addEventListener("blur", () => setTimeout(() => { suggestionsEl.hidden = true; }, 120));
+  findInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") send({ type: "find_in_page", query: findInput.value });
+    if (e.key === "Escape") findBar.hidden = true;
+  });
+  findClose.addEventListener("click", () => { findBar.hidden = true; });
 
   themeBtn.addEventListener("click", () => {
     const cur = document.documentElement.dataset.theme;
@@ -160,6 +192,23 @@
       e.preventDefault();
       addressInput.focus();
       addressInput.select();
+    } else if (e.ctrlKey && e.key.toLowerCase() === "d") {
+      e.preventDefault();
+      send({ type: "toggle_bookmark" });
+    } else if (e.ctrlKey && e.key.toLowerCase() === "f") {
+      e.preventDefault();
+      findBar.hidden = false;
+      findInput.focus();
+      findInput.select();
+    } else if (e.ctrlKey && (e.key === "=" || e.key === "+")) {
+      e.preventDefault();
+      send({ type: "zoom", delta: 0.1, reset: false });
+    } else if (e.ctrlKey && e.key === "-") {
+      e.preventDefault();
+      send({ type: "zoom", delta: -0.1, reset: false });
+    } else if (e.ctrlKey && e.key === "0") {
+      e.preventDefault();
+      send({ type: "zoom", delta: 0.0, reset: true });
     } else if (e.key === "F5") {
       e.preventDefault();
       send({ type: "reload" });

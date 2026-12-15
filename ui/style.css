@@ -198,8 +198,59 @@ html, body {
 }
 
 .address-form {
+  display: flex;
+  align-items: center;
   flex: 1 1 auto;
   min-width: 0;
+  gap: 4px;
+}
+
+.sec-icon {
+  font-size: 12px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.find-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.find-bar input {
+  width: 120px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
+.suggestions {
+  position: fixed;
+  top: 80px;
+  left: 110px;
+  right: 180px;
+  background: var(--bg-toolbar);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  z-index: 99;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.suggestion-item {
+  padding: 6px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.suggestion-item:hover {
+  background: var(--bg-tab-hover);
 }
 
 .address-input {

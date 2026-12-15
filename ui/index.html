@@ -25,6 +25,7 @@
         <button class="icon-btn" id="reload-btn" title="Reload (F5)" aria-label="Reload">&#8635;</button>
       </div>
       <form class="address-form" id="address-form">
+        <span class="sec-icon" id="sec-icon" title="Connection security">&#128274;</span>
         <input
           type="text"
           class="address-input"
@@ -33,7 +34,13 @@
           autocomplete="off"
           spellcheck="false"
         />
+        <button type="button" class="icon-btn star-btn" id="star-btn" title="Bookmark (Ctrl+D)" aria-label="Bookmark">&#9734;</button>
       </form>
+      <div class="find-bar" id="find-bar" hidden>
+        <input type="text" id="find-input" placeholder="Find..." />
+        <button type="button" class="icon-btn" id="find-close" title="Close">×</button>
+      </div>
+      <div class="suggestions" id="suggestions" hidden></div>
       <button class="adblock-badge" id="adblock-badge" title="Ads/Trackers blocked (click to whitelist site)">Blocked: 0</button>
       <span class="heavy-badge" id="heavy-badge" hidden title="Active pages exceed memory budget">Heavy pages</span>
       <span class="ram-badge" id="ram-badge" title="Measuring memory...">RAM: --</span>
