@@ -1,6 +1,7 @@
 mod app;
 mod ipc;
 mod memory_monitor;
+mod session;
 mod settings;
 mod snapshot;
 mod tab;
@@ -39,6 +40,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
+                app.save_session_now();
                 *control_flow = ControlFlow::Exit;
             }
             Event::WindowEvent {

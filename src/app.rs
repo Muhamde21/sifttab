@@ -14,6 +14,7 @@ use wry::{
 
 use crate::ipc::{normalize_address_input, PageToRust, RustToUi, UiToRust};
 use crate::memory_monitor::{self, MemoryReport};
+use crate::session::{self, SavedSession, SavedTab, SESSION_VERSION};
 use crate::settings::Settings;
 use crate::snapshot;
 use crate::tab::{Tab, TabState};
@@ -44,6 +45,9 @@ pub struct App {
     pub tab_count: Arc<AtomicUsize>,
     pub cache_dir: PathBuf,
     pub policy_log_path: PathBuf,
+    pub session_path: PathBuf,
+    pub session_dirty: bool,
+    pub last_session_save: Instant,
     pub settings: Settings,
     pub policy_cooldown: u8,
     pub last_private_ws_mb: f64,
@@ -93,6 +97,7 @@ impl App {
         snapshot::cleanup_all_snapshots(&cache_dir);
         let csv_path = data_root.join("memory_log.csv");
         let policy_log_path = data_root.join("policy_log.txt");
+        let session_path = data_root.join("session.json");
         memory_monitor::start_monitor(proxy.clone(), Arc::clone(&tab_count), csv_path);
 
         let mut app = Self {
@@ -105,6 +110,9 @@ impl App {
             tab_count,
             cache_dir,
             policy_log_path,
+            session_path,
+            session_dirty: false,
+            last_session_save: Instant::now(),
             settings,
             policy_cooldown: 0,
             last_private_ws_mb: 0.0,
@@ -116,7 +124,9 @@ impl App {
             demo_sleep_20_triggered: false,
         };
 
-        app.create_tab(Some(DEFAULT_HOME_URL.to_string()), true)?;
+        if !app.restore_session() {
+            app.create_tab(Some(DEFAULT_HOME_URL.to_string()), true)?;
+        }
         Ok(app)
     }
 
@@ -135,6 +145,7 @@ impl App {
         self.tab_manager.push_tab(tab, activate);
         self.tab_count
             .store(self.tab_manager.tabs.len(), Ordering::Relaxed);
+        self.session_dirty = true;
         self.sync_ui();
         Ok(id)
     }
@@ -265,12 +276,14 @@ impl App {
             UiToRust::SwitchTab { id } => {
                 if self.tab_manager.switch_to(id) {
                     self.wake_if_sleeping(id);
+                    self.session_dirty = true;
                     self.sync_ui();
                 }
             }
             UiToRust::SwitchTabNumber { num } => {
                 if let Some(id) = self.tab_manager.switch_to_number(num) {
                     self.wake_if_sleeping(id);
+                    self.session_dirty = true;
                     self.sync_ui();
                 }
             }
@@ -285,6 +298,7 @@ impl App {
                     if let Some(view) = &active.view {
                         let _ = view.load_url(&url);
                     }
+                    self.session_dirty = true;
                     self.sync_ui();
                 }
             }
@@ -454,6 +468,7 @@ impl App {
             for url in &demo_urls[1..] {
                 let _ = self.create_tab(Some((*url).to_string()), false);
             }
+            self.save_session_now();
             self.sync_ui();
         }
         if let Some(pos) = args.iter().position(|a| a == "--suspend-after") {
@@ -476,6 +491,13 @@ impl App {
         self.last_private_ws_mb = report.total_private_ws_mb;
         self.expire_stale_prewake();
         let heavy_warning = self.evaluate_budget_policy(&report);
+
+        // Periodic 30s session save + debounced save when dirty.
+        if (self.session_dirty && self.last_session_save.elapsed().as_secs() >= 2)
+            || self.last_session_save.elapsed().as_secs() >= 30
+        {
+            self.save_session_now();
+        }
 
         if let Ok(json) = serde_json::to_string(&RustToUi::MemoryUpdate {
             report,
@@ -983,11 +1005,96 @@ impl App {
         }
     }
 
+    fn restore_session(&mut self) -> bool {
+        let Some(saved) = session::load_or_recover(&self.session_path) else {
+            return false;
+        };
+        let active_target = saved
+            .active_id
+            .filter(|id| saved.tabs.iter().any(|t| t.id == *id))
+            .or_else(|| saved.tabs.first().map(|t| t.id));
+
+        let mut max_id = 0u32;
+        for st in &saved.tabs {
+            max_id = max_id.max(st.id);
+            let is_active = Some(st.id) == active_target;
+            let view = if is_active {
+                match self.build_tab_webview(st.id, &st.url, true) {
+                    Ok(v) => {
+                        webview2_ext::attach_audio_listener(&v, st.id, self.proxy.clone());
+                        Some(v)
+                    }
+                    Err(err) => {
+                        log::warn!("Failed to restore active tab {}: {err}", st.id);
+                        None
+                    }
+                }
+            } else {
+                None
+            };
+
+            let mut tab = Tab::new(st.id, st.url.clone(), view);
+            tab.title = st.title.clone();
+            tab.favicon = st.favicon.clone();
+            tab.scroll_x = st.scroll_x;
+            tab.scroll_y = st.scroll_y;
+            tab.state = if is_active {
+                TabState::Live
+            } else {
+                TabState::Sleeping
+            };
+            self.tab_manager.push_tab(tab, is_active);
+        }
+
+        self.tab_manager.sync_next_id(max_id.saturating_add(1));
+        self.tab_manager.set_closed_urls(saved.closed_urls);
+        self.tab_count
+            .store(self.tab_manager.tabs.len(), Ordering::Relaxed);
+        self.sync_ui();
+        log::info!(
+            "Restored {} tabs from session (1 Live, {} Sleeping)",
+            self.tab_manager.tabs.len(),
+            self.tab_manager.tabs.len().saturating_sub(1)
+        );
+        true
+    }
+
+    pub fn save_session_now(&mut self) {
+        let tabs: Vec<SavedTab> = self
+            .tab_manager
+            .tabs
+            .iter()
+            .map(|t| SavedTab {
+                id: t.id,
+                url: t.url.clone(),
+                title: t.title.clone(),
+                favicon: t.favicon.clone(),
+                scroll_x: t.scroll_x,
+                scroll_y: t.scroll_y,
+                pinned: false,
+            })
+            .collect();
+
+        let session = SavedSession {
+            version: SESSION_VERSION,
+            active_id: self.tab_manager.active_id,
+            tabs,
+            closed_urls: self.tab_manager.closed_urls().to_vec(),
+        };
+        if let Err(err) = session::save_atomic(&self.session_path, &session) {
+            log::warn!("Failed to save session: {err}");
+        } else {
+            self.session_dirty = false;
+            self.last_session_save = Instant::now();
+        }
+    }
+
     fn close_tab_or_reopen(&mut self, id: u32) {
         snapshot::remove_snapshot(&self.cache_dir, id);
         self.tab_manager.close_tab(id);
         self.tab_count
             .store(self.tab_manager.tabs.len(), Ordering::Relaxed);
+        self.session_dirty = true;
         if self.tab_manager.tabs.is_empty() {
             let _ = self.create_tab(Some(DEFAULT_HOME_URL.to_string()), true);
         } else {

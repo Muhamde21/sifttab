@@ -141,6 +141,24 @@ impl TabManager {
         self.closed_urls.pop()
     }
 
+    pub fn closed_urls(&self) -> &[String] {
+        &self.closed_urls
+    }
+
+    pub fn set_closed_urls(&mut self, urls: Vec<String>) {
+        self.closed_urls = urls;
+        if self.closed_urls.len() > 10 {
+            let drop_count = self.closed_urls.len() - 10;
+            self.closed_urls.drain(0..drop_count);
+        }
+    }
+
+    pub fn sync_next_id(&mut self, min_next: u32) {
+        if self.next_id < min_next {
+            self.next_id = min_next;
+        }
+    }
+
     pub fn next_tab(&mut self) -> Option<u32> {
         let active = self.active_id?;
         let idx = self.tabs.iter().position(|t| t.id == active)?;
