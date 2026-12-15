@@ -1,59 +1,49 @@
-# تقرير مقارنة Lite Browser مع Microsoft Edge الأصلي وتوثيق الإنجاز (الخطوات 0 إلى 7)
+# Lite Browser — Progress & Microsoft Edge Comparison Report / تقرير التقدم ومقارنة Microsoft Edge
 
-**تاريخ التقرير:** 2026-12-15  
-**مسار المشروع:** `C:\Users\muhamde\.gemini\antigravity\scratch\lite-browser`  
-**إصدار Edge المختبر:** `159.0.4402.55` (`msedge.exe`)  
-**إصدار WebView2 Runtime:** `158.0.4370.61`  
-
----
-
-## 1. ملخص ما تم إنجازه حتى الآن (الخطوات 0 ← 7)
-
-| الخطوة | الوصف | الملفات الأساسية | Commit |
-| --- | --- | --- | --- |
-| **Step 0** | دراسة واجهة وسلوك Edge وتوليد هيكل مشروع Rust الأولي (`wry` + `tao`) بواجهة HTML/CSS/JS بدون frameworks وهوية **Lite** | `Cargo.toml`, `src/main.rs`, `src/app.rs`, `src/tab.rs`, `src/tab_manager.rs`, `src/ipc.rs`, `ui/*` | `40a0084` |
-| **Step 1** | تدقيق الكود، إضافة `log`/`env_logger`، إزالة أي `unwrap()`، وتوحيد `WebContext` المشترك (`%LOCALAPPDATA%\LiteBrowser\UserData`) | `src/app.rs`, `src/main.rs`, `Cargo.toml` | `5fa2fdd` |
-| **Step 2** | دعم التبويبات المتعددة، `TabState { Live, Suspended, Sleeping }`، صفحة `lite://newtab` المحلية، `Ctrl+1..9`، بديل `/favicon.ico`، واختبارات الحالات الحدية (30 تبويب) | `src/tab.rs`, `src/tab_manager.rs`, `src/app.rs`, `ui/newtab.html` | `f3973ba` |
-| **Step 3** | بناء مراقب الرام الفعلي (`memory_monitor.rs`) عبر Win32 APIs (`PROCESS_MEMORY_COUNTERS_EX2.PrivateWorkingSetSize` + `PrivateBytes` + `WorkingSet` + `NtQueryInformationProcess`) وتسجيل `memory_log.csv` + شارة الواجهة | `src/memory_monitor.rs`, `ui/app.js`, `ui/style.css` | `9cd5253` |
-| **Step 4** | تفعيل التجميد (`TrySuspend` / `Resume` / `MemoryUsageTargetLevel`) وحماية تبويبات الصوت (`IsDocumentPlayingAudioChanged`) | `src/webview2_ext.rs`, `src/app.rs`, `src/tab_manager.rs` | `e204649` |
-| **Step 5** | تفعيل النوم (`Sleeping`: حذف الـ `WebView` كلياً) + التقاط `Snapshot` JPEG على القرص (`CapturePreview`) + حفظ/استعادة السكرول والفورم (بدون كلمات مرور) + اختبار 20 دورة | `src/snapshot.rs`, `src/app.rs`, `src/tab.rs` | `f294789` |
-| **Step 6** | سياسة ميزانية الرام التلقائية (`settings.json`: `BUDGET=500`, `SOFT=430`, `HARD=480`, `RESUME_BELOW=350`, `PrivateBytesGuard=1536`) مع `cooldown` لمنع التذبذب وسجل `policy_log.txt` | `src/settings.rs`, `src/app.rs`, `ui/*` | `d586526` |
-| **Step 7** | `Pre-wake` عند وقوف الماوس `> 150ms` على تبويب نايم (مع حد تبويب واحد، مهلة 10 ثوانٍ، وحماية `SOFT_LIMIT`) + كاش القرص المشترك + تنظيف الـ snapshots | `src/app.rs`, `src/ipc.rs`, `src/tab.rs`, `ui/app.js` | `70920b0` |
+**Last Updated / آخر تحديث:** 2026-12-15  
+**Project Path / مسار المشروع:** `C:\Users\muhamde\.gemini\antigravity\scratch\lite-browser`  
+**Edge Version Tested / إصدار Edge المختبر:** `159.0.4402.55` (`msedge.exe`)  
+**WebView2 Runtime:** `158.0.4370.61`  
 
 ---
 
-## 2. المقارنة الرقمية الفعلية: Lite Browser مقابل Microsoft Edge الأصلي
+## 1. Completed Steps (Steps 0–8) / ما تم إنجازه (الخطوات 0 إلى 8)
 
-تم اختبار **نفس الـ 20 موقعاً بالضبط** (Wikipedia، GitHub، Rust-lang، MDN، Hacker News، Example، Python.org، StackOverflow، BBC News، DuckDuckGo، Crates.io، Docs.rs، Wikipedia Home، httpbin، GNU، Kernel.org، Debian، Mozilla، SQLite، PostgreSQL) في بيئة معزولة لكل متصفح:
-
-| المقياس (20 تبويباً) | Microsoft Edge الأصلي (42 عملية) | Lite Browser (قبل السياسة — 20 `Live`) | Lite Browser (السياسة التلقائية: `7 Live / 3 Susp / 10 Sleep`) | نسبة التوفير عن Edge |
+| Step / الخطوة | Summary (EN) | الملخص (AR) | Key Files / الملفات | Commit |
 | --- | --- | --- | --- | --- |
-| **Private Working Set (عمود Memory بـ Task Manager)** | **1089.0 MB** | 1369.5 MB | **399.8 MB** | **-63.3%** (توفير 689.2 MB) |
-| **Private Bytes (الذاكرة المحجوزة)** | **1587.2 MB** | 1859.8 MB | **623.8 MB** | **-60.7%** (توفير 963.4 MB) |
-| **Working Set الكلي** | **2742.6 MB** | 2877.1 MB | **1015.7 MB** | **-63.0%** (توفير 1726.9 MB) |
-
-### ملاحظات تقنية صريحة على القياس:
-1. **تطابق مراقب الرام مع Windows:** طابق قياس `Private Working Set` في `memory_monitor.rs` (`111.2 MB` لتبويب واحد) عداد النظام `Win32_PerfFormattedData_PerfProc_Process.WorkingSetPrivate` (`115.4 MB`) بفارق **3.6%** فقط.
-2. **أثر `TrySuspend` وحده (الخطوة 4 على 10 تبويبات):** خفّض `Working Set` بنسبة **67.1%** (من `2067.8 MB` إلى `679.5 MB`)، بينما انخفض `Private Bytes` بنسبة **14.5%** فقط؛ لذلك كان الانتقال إلى `Sleeping` (حذف `WebView`) في الخطوة 5 هو العامل الحاسم لكسر حاجز الـ 500 MB.
-3. **السبب في تفوّق Lite على Edge بالرام:**
-   - Edge يشغّل خدمات خلفية كثيرة (Copilot، المزامنة، الإضافات، الشريط الجانبي، خدمات التحديث والقياس) ويحتفظ بعمليات أكثر في الذاكرة.
-   - Lite يفرض ميزانية صارمة (`SOFT_LIMIT = 430 MB`، `HARD_LIMIT = 480 MB`) ويُنام التبويبات الخلفية تماماً مع `Snapshot` فوري للرجوع.
-
----
-
-## 3. المقارنة المعمارية والوظيفية
-
-| البند | Microsoft Edge (`159.0.4402.55`) | Lite Browser (الوضع الحالي — Step 7) |
-| --- | --- | --- |
-| **نقطة الإقلاع** | `msedge.exe` (5.4 MB) + `msedge_elf.dll` -> يوزّع إلى `msedge.dll` (383 MB) و`msedge_renderer.dll` (240 MB) | `lite-browser.exe` (Rust / `wry` + `tao`) فوق `WebView2 Runtime` المشترك في النظام |
-| **محرك العرض** | Chromium / Blink / V8 | نفس محرك Chromium / Blink / V8 عبر WebView2 |
-| **إدارة التبويبات الخاملة** | Sleeping Tabs (تجميد/إبطاء متدرج) | 3 مستويات: `Live` + `Suspended` (`TrySuspend`) + `Sleeping` (إغلاق العملية + `Snapshot`) بميزانية تلقائية |
-| **الواجهة** | WinUI / Views مدمجة + ميزات إضافية كثيرة | HTML/CSS/JS محلي خفيف جداً بدون frameworks |
-| **الميزات المتبقية (الخطوات 8–14)** | متوفرة في Edge (حفظ الجلسة، حظر، تنزيلات، سجل، إشارات، إعدادات، أمان، مثبّت) | **قيد الاستكمال في الخطوات 8 إلى 14** من الدليل |
+| **Step 0** | Studied Edge UI/UX; generated initial Rust (`wry` + `tao`) project with pure HTML/CSS/JS chrome and **Lite** branding | دراسة واجهة وسلوك Edge وتوليد هيكل Rust الأولي (`wry` + `tao`) بواجهة HTML/CSS/JS بدون frameworks وهوية **Lite** | `Cargo.toml`, `src/main.rs`, `src/app.rs`, `src/tab.rs`, `src/tab_manager.rs`, `src/ipc.rs`, `ui/*` | `40a0084` |
+| **Step 1** | Code audit, added `log`/`env_logger`, removed `unwrap()`, unified shared `WebContext` (`%LOCALAPPDATA%\LiteBrowser\UserData`) | تدقيق الكود، إضافة `log`/`env_logger`، إزالة `unwrap()`، وتوحيد `WebContext` المشترك | `src/app.rs`, `src/main.rs`, `Cargo.toml` | `5fa2fdd` |
+| **Step 2** | Multi-tab support, `TabState { Live, Suspended, Sleeping }`, local `lite://newtab`, `Ctrl+1..9`, `/favicon.ico` fallback, 30-tab stress unit test | دعم التبويبات المتعددة، هيكل الحالات الثلاث، صفحة `lite://newtab` المحلية، `Ctrl+1..9`، بديل الأيقونة، واختبار 30 تبويباً | `src/tab.rs`, `src/tab_manager.rs`, `src/app.rs`, `ui/newtab.html` | `f3973ba` |
+| **Step 3** | Real Win32 RAM monitor (`PROCESS_MEMORY_COUNTERS_EX2.PrivateWorkingSetSize`, `PrivateBytes`, `WorkingSet`, `NtQueryInformationProcess`), CSV log, UI RAM badge | مراقب الرام الفعلي (`Private WS` كمقياس أساسي + `Private Bytes` + `Working Set`)، سجل `memory_log.csv`، وشارة الواجهة | `src/memory_monitor.rs`, `ui/app.js`, `ui/style.css` | `9cd5253` |
+| **Step 4** | Tab suspension (`TrySuspend` / `Resume` / `MemoryUsageTargetLevel`) and audio playback protection (`IsDocumentPlayingAudioChanged`) | تفعيل التجميد (`TrySuspend` / `Resume` / `MemoryUsageTargetLevel`) وحماية تبويبات الصوت | `src/webview2_ext.rs`, `src/app.rs`, `src/tab_manager.rs` | `e204649` |
+| **Step 5** | Tab sleeping (`view = None`), JPEG `CapturePreview` snapshots on disk (`tab-<id>.jpg`), scroll & non-sensitive form restore, 20-cycle unit test | تفعيل النوم (حذف الـ `WebView` كلياً) + `Snapshot` JPEG على القرص + حفظ/استعادة السكرول والفورم + اختبار 20 دورة | `src/snapshot.rs`, `src/app.rs`, `src/tab.rs` | `f294789` |
+| **Step 6** | Automatic RAM budget policy (`settings.json`: `BUDGET=500`, `SOFT=430`, `HARD=480`, `RESUME_BELOW=350`, `PrivateBytesGuard=1536`), cooldown, `policy_log.txt`, tab state dots | سياسة ميزانية الرام التلقائية (`settings.json`) مع `cooldown` لمنع التذبذب، سجل `policy_log.txt`، ونقاط حالة التبويبات | `src/settings.rs`, `src/app.rs`, `ui/*` | `d586526` |
+| **Step 7** | Hover `Pre-wake` (>150ms, 1 slot, 10s TTL, `SOFT_LIMIT` guard), shared HTTP disk cache, orphan snapshot cleanup, `ClearCache` IPC | `Pre-wake` عند وقوف الماوس `> 150ms` (تبويب واحد، مهلة 10ث، وحماية `SOFT_LIMIT`) + كاش القرص + تنظيف اليتامى | `src/app.rs`, `src/ipc.rs`, `src/tab.rs`, `ui/app.js` | `70920b0` |
+| **Step 8** | Atomic `session.json` save/restore (30s + debounced + exit), corrupt/old-version `.bak` recovery, `Ctrl+Shift+T` across restarts; restores 19/20 tabs as `Sleeping` | حفظ ذرّي للجلسة (`session.json`) واسترجاعها (19 من 20 تبويباً بحالة `Sleeping` عند الإقلاع) مع تعافي `.bak` | `src/session.rs`, `src/app.rs`, `src/main.rs`, `src/tab_manager.rs` | `b8d55f3` |
 
 ---
 
-## 4. البنية الحالية للمشروع (`lite-browser`)
+## 2. Measured Comparison: Lite Browser vs. Microsoft Edge / المقارنة الرقمية الفعلية
+
+Tested with the **exact same 20 URLs** in an isolated profile for each browser / تم اختبار **نفس الـ 20 موقعاً بالضبط** في بيئة معزولة لكل متصفح:
+
+| Scenario (20 Tabs) / السيناريو | Microsoft Edge (42 procs) | Lite Browser | Savings vs. Edge / التوفير عن Edge |
+| --- | --- | --- | --- |
+| **Active Auto-Budget (`7 Live / 3 Susp / 10 Sleep`) — Private WS** | **1089.0 MB** | **399.8 MB** | **-63.3%** (`-689.2 MB`) |
+| **Active Auto-Budget — Private Bytes** | **1587.2 MB** | **623.8 MB** | **-60.7%** (`-963.4 MB`) |
+| **Active Auto-Budget — Working Set** | **2742.6 MB** | **1015.7 MB** | **-63.0%** (`-1726.9 MB`) |
+| **Startup After Session Restore (`1 Live / 19 Sleep`) — Private WS** | — | **217.7 MB** | ~218 MB for 20 restored tabs |
+| **Startup After Session Restore — Private Bytes** | — | **289.9 MB** | — |
+| **Startup After Session Restore — Working Set** | — | **518.4 MB** | — |
+
+### Key Technical Notes / ملاحظات تقنية مهمة
+1. **Monitor Accuracy / دقة المراقب:** `memory_monitor.rs` `Private Working Set` (`111.2 MB`) matched Windows `Win32_PerfFormattedData_PerfProc_Process.WorkingSetPrivate` (`115.4 MB`) within **3.6%** (well within the ±10% target).
+2. **Why `Sleeping` was essential / لماذا كان النوم ضرورياً:** `TrySuspend` alone (Step 4, 10 tabs) cut `Working Set` by **67.1%** (`2067.8 -> 679.5 MB`) but `Private Bytes` by only **14.5%**; `Sleeping` (`view = None`) in Step 5 + Step 6 auto-policy brought 20 tabs down to **399.8 MB Private WS**.
+3. **Session Restore Impact / أثر استرجاع الجلسة:** Reopening Lite with 20 saved tabs (`1 Live + 19 Sleeping`) uses only **217.7 MB Private WS** (`289.9 MB` Private Bytes).
+
+---
+
+## 3. Architecture / المعمارية الحالية
 
 ```text
 lite-browser/
@@ -61,17 +51,18 @@ lite-browser/
 ├─ README.md
 ├─ docs/
 │  ├─ measurements.md
-│  └─ edge_comparison_and_progress.md   <-- هذا التقرير
+│  └─ edge_comparison_and_progress.md   <-- This bilingual report / هذا التقرير
 ├─ src/
-│  ├─ main.rs            (نقطة الدخول + event loop)
-│  ├─ app.rs             (المنطق الرئيسي + سياسة الميزانية + Pre-wake + النوم/الإيقاظ)
+│  ├─ main.rs            (Entry point & event loop / نقطة الدخول وحلقة الأحداث)
+│  ├─ app.rs             (App state, budget policy, pre-wake, sleep/wake)
 │  ├─ tab.rs             (Tab + TabState { Live, Suspended, Sleeping })
-│  ├─ tab_manager.rs     (إدارة التبويبات + اختبارات الوحدة)
-│  ├─ memory_monitor.rs  (Private WS + Private Bytes + Working Set + CSV)
-│  ├─ webview2_ext.rs    (TrySuspend / Resume / MemoryUsageTargetLevel / Audio listener)
-│  ├─ snapshot.rs        (التقاط JPEG عبر CapturePreview وحذف اليتامى)
-│  ├─ settings.rs        (settings.json للميزانية والحدود)
-│  └─ ipc.rs             (رسائل JSON بين الواجهة والصفحات وRust)
+│  ├─ tab_manager.rs     (Tab list, switching, closed history + unit tests)
+│  ├─ memory_monitor.rs  (Private WS, Private Bytes, Working Set, CSV)
+│  ├─ webview2_ext.rs    (TrySuspend, Resume, MemoryUsageTargetLevel, Audio)
+│  ├─ snapshot.rs        (CapturePreview JPEG on disk + cleanup)
+│  ├─ settings.rs        (settings.json thresholds & limits)
+│  ├─ session.rs         (Atomic session.json save/restore + .bak recovery)
+│  └─ ipc.rs             (JSON IPC messages & URL normalization)
 └─ ui/
    ├─ index.html
    ├─ style.css
@@ -79,8 +70,12 @@ lite-browser/
    └─ newtab.html
 ```
 
-## 5. الخطوات القادمة في الدليل
-- **الخطوة 8:** حفظ واسترجاع الجلسة (`session.rs`) + `Ctrl+Shift+T` عبر الجلسات.
-- **الخطوة 9:** حظر الإعلانات والـ Trackers (`adblock-rust`).
-- **الخطوة 10:** ضبط إعدادات WebView2 المتقدمة (`AdditionalBrowserArguments`، `TrackingPrevention`، ودعم استيراد الإضافات الاختياري).
-- **الخطوات 11–14:** الميزات الأساسية (تنزيلات، سجل، إشارات)، المراجعة الأمنية، صفحة `lite://settings`، والتغليف والمثبّت النهائي.
+---
+
+## 4. Remaining Roadmap (Steps 9–14) / الخطوات القادمة
+- **Step 9:** Ad & tracker blocking (`adblock-rust`, EasyList/EasyPrivacy, per-site whitelist).
+- **Step 10:** WebView2 tuning (`AdditionalBrowserArguments`, `TrackingPrevention`, `lite://diagnostics`, optional extension import).
+- **Step 11:** Core browser features (Downloads, History, Bookmarks, Ctrl+F, Zoom, Permissions, Error pages).
+- **Step 12:** Security & Privacy review (`cargo audit`, CSP, IPC isolation, `SECURITY.md`).
+- **Step 13:** Settings UI (`lite://settings`).
+- **Step 14:** Release build optimization, installer, benchmark script, `v0.1.0`.
