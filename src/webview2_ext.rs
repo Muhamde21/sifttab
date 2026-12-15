@@ -1,10 +1,12 @@
 use tao::event_loop::EventLoopProxy;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    ICoreWebView2, ICoreWebView2_19, ICoreWebView2_2, ICoreWebView2_3, ICoreWebView2_8,
+    ICoreWebView2, ICoreWebView2Profile3, ICoreWebView2Settings4, ICoreWebView2_13,
+    ICoreWebView2_19, ICoreWebView2_2, ICoreWebView2_3, ICoreWebView2_8,
     COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
-    COREWEBVIEW2_WEB_RESOURCE_CONTEXT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
-    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE,
-    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET,
+    COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BALANCED, COREWEBVIEW2_WEB_RESOURCE_CONTEXT,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET,
     COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST,
 };
 use webview2_com::{
@@ -204,4 +206,45 @@ pub fn attach_adblock_filter(
     unsafe {
         let _ = core.add_WebResourceRequested(&handler, &mut token);
     }
+}
+
+/// Applies Step 10 `ICoreWebView2Settings` and `TrackingPrevention` (Balanced).
+pub fn apply_webview_settings(view: &WebView) {
+    let Some(core) = core_webview2(view) else {
+        return;
+    };
+    if let Ok(settings) = unsafe { core.Settings() } {
+        unsafe {
+            let _ = settings.SetIsStatusBarEnabled(false);
+            let _ = settings.SetAreDevToolsEnabled(cfg!(debug_assertions));
+            let _ = settings.SetIsZoomControlEnabled(true);
+        }
+        if let Ok(s4) = settings.cast::<ICoreWebView2Settings4>() {
+            unsafe {
+                let _ = s4.SetIsGeneralAutofillEnabled(false);
+                let _ = s4.SetIsPasswordAutosaveEnabled(false);
+            }
+        }
+    }
+    if let Ok(wv13) = core.cast::<ICoreWebView2_13>() {
+        if let Ok(profile) = unsafe { wv13.Profile() } {
+            if let Ok(p3) = profile.cast::<ICoreWebView2Profile3>() {
+                unsafe {
+                    let _ = p3.SetPreferredTrackingPreventionLevel(
+                        COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BALANCED,
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Returns the WebView2 Runtime browser version string if available.
+pub fn browser_version(view: &WebView) -> Option<String> {
+    let core = core_webview2(view)?;
+    let wv2 = core.cast::<ICoreWebView2_2>().ok()?;
+    let env = unsafe { wv2.Environment().ok()? };
+    let mut ptr = PWSTR::null();
+    unsafe { env.BrowserVersionString(&mut ptr).ok()? };
+    Some(take_pwstr(ptr))
 }

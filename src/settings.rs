@@ -17,6 +17,7 @@ pub struct Settings {
     pub policy_tick_secs: u64,
     pub adblock_enabled: bool,
     pub adblock_whitelist: Vec<String>,
+    pub experimental_flags: Vec<String>,
 }
 
 impl Default for Settings {
@@ -33,6 +34,10 @@ impl Default for Settings {
             policy_tick_secs: 2,
             adblock_enabled: true,
             adblock_whitelist: Vec::new(),
+            experimental_flags: vec![
+                String::from("--disable-background-networking"),
+                String::from("--autoplay-policy=document-user-activation-required"),
+            ],
         }
     }
 }

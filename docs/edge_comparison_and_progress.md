@@ -1,13 +1,13 @@
 # Lite Browser — Progress & Microsoft Edge Comparison Report / تقرير التقدم ومقارنة Microsoft Edge
 
-**Last Updated / آخر تحديث:** 2026-12-15 (Step 9)  
+**Last Updated / آخر تحديث:** 2026-12-15 (Step 10)  
 **Project Path / مسار المشروع:** `C:\Users\muhamde\.gemini\antigravity\scratch\lite-browser`  
 **Edge Version Tested / إصدار Edge المختبر:** `159.0.4402.55` (`msedge.exe`)  
 **WebView2 Runtime:** `158.0.4370.61`  
 
 ---
 
-## 1. Completed Steps (Steps 0–9) / ما تم إنجازه (الخطوات 0 إلى 9)
+## 1. Completed Steps (Steps 0–10) / ما تم إنجازه (الخطوات 0 إلى 10)
 
 | Step / الخطوة | Summary (EN) | الملخص (AR) | Key Files / الملفات | Commit |
 | --- | --- | --- | --- | --- |
@@ -21,6 +21,7 @@
 | **Step 7** | Hover `Pre-wake` (>150ms, 1 slot, 10s TTL, `SOFT_LIMIT` guard), shared HTTP disk cache, orphan snapshot cleanup, `ClearCache` IPC | `Pre-wake` عند وقوف الماوس `> 150ms` (تبويب واحد، مهلة 10ث، وحماية `SOFT_LIMIT`) + كاش القرص + تنظيف اليتامى | `src/app.rs`, `src/ipc.rs`, `src/tab.rs`, `ui/app.js` | `70920b0` |
 | **Step 8** | Atomic `session.json` save/restore (30s + debounced + exit), corrupt/old-version `.bak` recovery, `Ctrl+Shift+T` across restarts; restores 19/20 tabs as `Sleeping` | حفظ ذرّي للجلسة (`session.json`) واسترجاعها (19 من 20 تبويباً بحالة `Sleeping` عند الإقلاع) مع تعافي `.bak` | `src/session.rs`, `src/app.rs`, `src/main.rs`, `src/tab_manager.rs` | `b8d55f3` |
 | **Step 9** | `adblock-rust` (`0.13.7`) with EasyList + EasyPrivacy, serialized `engine.dat` (6.2 MB), `WebResourceRequested` 403 blocking, `Blocked: N` badge & per-site whitelist (+7.0 MB main PWS) | حظر الإعلانات عبر `adblock-rust` (EasyList + EasyPrivacy) مع `engine.dat` مسلسَل، اعتراض `WebResourceRequested`، وعداد `Blocked: N` مع whitelist للمواقع (+7.0 MB فقط) | `src/adblock.rs`, `src/webview2_ext.rs`, `src/settings.rs`, `src/app.rs`, `ui/*` | `c6e09d9` |
+| **Step 10** | WebView2 tuning: `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` (`experimental_flags`), `ICoreWebView2Settings4` (disable autofill/password/status bar), `TrackingPrevention::Balanced`, and `lite://diagnostics` | ضبط WebView2 المتقدم: تمرير `experimental_flags`، تعطيل التعبئة التلقائية وشريط الحالة، تفعيل `TrackingPrevention`، وصفحة `lite://diagnostics` | `src/settings.rs`, `src/webview2_ext.rs`, `src/app.rs` | `step10` |
 
 ---
 
@@ -76,8 +77,7 @@ lite-browser/
 
 ---
 
-## 4. Remaining Roadmap (Steps 10–14) / الخطوات القادمة
-- **Step 10:** WebView2 tuning (`AdditionalBrowserArguments`, `TrackingPrevention`, `lite://diagnostics`, optional extension import).
+## 4. Remaining Roadmap (Steps 11–14) / الخطوات القادمة
 - **Step 11:** Core browser features (Downloads, History, Bookmarks, Ctrl+F, Zoom, Permissions, Error pages).
 - **Step 12:** Security & Privacy review (`cargo audit`, CSP, IPC isolation, `SECURITY.md`).
 - **Step 13:** Settings UI (`lite://settings`).

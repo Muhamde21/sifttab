@@ -53,6 +53,7 @@ pub struct App {
     pub last_session_save: Instant,
     pub settings: Settings,
     pub settings_path: PathBuf,
+    pub runtime_version: String,
     pub adblocker: Adblocker,
     pub policy_cooldown: u8,
     pub last_private_ws_mb: f64,
@@ -99,6 +100,11 @@ impl App {
         let data_root = resolve_data_root();
         let settings_path = data_root.join("settings.json");
         let settings = Settings::load_or_create(&settings_path);
+        if !settings.experimental_flags.is_empty() {
+            let joined = settings.experimental_flags.join(" ");
+            std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", &joined);
+            log::info!("WebView2 additional browser args: {joined}");
+        }
         let adblocker = Adblocker::init(
             data_root.join("adblock"),
             settings.adblock_whitelist.clone(),
@@ -111,6 +117,9 @@ impl App {
         let policy_log_path = data_root.join("policy_log.txt");
         let session_path = data_root.join("session.json");
         memory_monitor::start_monitor(proxy.clone(), Arc::clone(&tab_count), csv_path);
+
+        let runtime_version =
+            webview2_ext::browser_version(&chrome_view).unwrap_or_else(|| String::from("Unknown"));
 
         let mut app = Self {
             window,
@@ -127,6 +136,7 @@ impl App {
             last_session_save: Instant::now(),
             settings,
             settings_path,
+            runtime_version,
             adblocker,
             policy_cooldown: 0,
             last_private_ws_mb: 0.0,
@@ -154,6 +164,7 @@ impl App {
 
         let tab = Tab::new(id, target_url, Some(view));
         if let Some(v) = &tab.view {
+            webview2_ext::apply_webview_settings(v);
             webview2_ext::attach_audio_listener(v, id, self.proxy.clone());
             webview2_ext::attach_adblock_filter(v, id, self.adblocker.clone(), self.proxy.clone());
         }
@@ -243,12 +254,31 @@ impl App {
             "#
         );
 
+        let flags_snapshot = self.settings.experimental_flags.join(" ");
+        let runtime_ver = self.runtime_version.clone();
+        let cache_snapshot = self.tab_manager.tabs.len();
+        let last_pws = self.last_private_ws_mb;
+
         WebViewBuilder::with_web_context(&mut self.web_context)
             .with_bounds(content_rect(logical.width, logical.height))
-            .with_custom_protocol("lite".into(), |_webview_id, req| {
+            .with_custom_protocol("lite".into(), move |_webview_id, req| {
                 let uri = req.uri().to_string();
                 let body = if uri.contains("newtab") {
                     include_str!("../ui/newtab.html").as_bytes().to_vec()
+                } else if uri.contains("diagnostics") {
+                    format!(
+                        "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Lite Diagnostics</title>\
+                        <style>body{{font-family:'Segoe UI',sans-serif;padding:24px;background:#1e2024;color:#f2f4f8;}}\
+                        code{{background:#2b2d32;padding:2px 6px;border-radius:4px;}}</style></head><body>\
+                        <h2>Lite Browser Diagnostics</h2>\
+                        <p><b>WebView2 Runtime:</b> <code>{runtime_ver}</code></p>\
+                        <p><b>Open Tabs:</b> {cache_snapshot}</p>\
+                        <p><b>Last Private WS:</b> {last_pws:.1} MB</p>\
+                        <p><b>Experimental Flags:</b> <code>{flags_snapshot}</code></p>\
+                        <p><b>Tracking Prevention:</b> Balanced</p>\
+                        </body></html>"
+                    )
+                    .into_bytes()
                 } else {
                     b"<h1>Lite</h1><p>Unknown internal page.</p>".to_vec()
                 };
