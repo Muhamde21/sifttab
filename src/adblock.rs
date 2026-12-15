@@ -46,8 +46,8 @@ impl Adblocker {
         let _ = fs::create_dir_all(&adblock_dir);
         let engine_dat = adblock_dir.join("engine.dat");
 
+        let has_serialized = engine_dat.exists();
         let engine = load_serialized_engine(&engine_dat)
-            .or_else(|| build_engine_from_cached_lists(&adblock_dir, &engine_dat))
             .unwrap_or_else(|| Engine::new_with_list_text(FALLBACK_RULES));
 
         if let Some(proxy) = proxy {
@@ -57,6 +57,13 @@ impl Adblocker {
                 .spawn(move || {
                     let easylist = dir_clone.join("easylist.txt");
                     let easyprivacy = dir_clone.join("easyprivacy.txt");
+                    let dat_path = dir_clone.join("engine.dat");
+                    if !has_serialized
+                        && (easylist.exists() || easyprivacy.exists())
+                        && build_engine_from_cached_lists(&dir_clone, &dat_path).is_some()
+                    {
+                        let _ = proxy.send_event(UserEvent::AdblockListsUpdated);
+                    }
                     if !is_stale(&easylist) && !is_stale(&easyprivacy) {
                         return;
                     }
@@ -89,17 +96,17 @@ impl Adblocker {
         if !*self.enabled.borrow() {
             return false;
         }
-        if url.starts_with("lite://") || url.starts_with("data:") || url.starts_with("about:") {
+        if !url.starts_with("http://") && !url.starts_with("https://") {
             return false;
         }
-        if let Some(host) = extract_host(source_url) {
-            if self
-                .whitelist
-                .borrow()
-                .iter()
-                .any(|w| w.eq_ignore_ascii_case(&host))
-            {
-                return false;
+        {
+            let whitelist = self.whitelist.borrow();
+            if !whitelist.is_empty() {
+                if let Some(host) = extract_host_slice(source_url) {
+                    if whitelist.iter().any(|w| w.eq_ignore_ascii_case(host)) {
+                        return false;
+                    }
+                }
             }
         }
         let Ok(req) = Request::new(url, source_url, request_type, "GET") else {
@@ -114,7 +121,7 @@ impl Adblocker {
     }
 }
 
-pub fn extract_host(url: &str) -> Option<String> {
+fn extract_host_slice(url: &str) -> Option<&str> {
     let rest = url
         .strip_prefix("https://")
         .or_else(|| url.strip_prefix("http://"))?;
@@ -123,8 +130,12 @@ pub fn extract_host(url: &str) -> Option<String> {
     if host.is_empty() {
         None
     } else {
-        Some(host.to_ascii_lowercase())
+        Some(host)
     }
+}
+
+pub fn extract_host(url: &str) -> Option<String> {
+    extract_host_slice(url).map(|h| h.to_ascii_lowercase())
 }
 
 fn load_serialized_engine(path: &Path) -> Option<Engine> {

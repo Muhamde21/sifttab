@@ -147,15 +147,20 @@ pub fn attach_adblock_filter(
     };
 
     unsafe {
-        if let Err(err) =
-            core.AddWebResourceRequestedFilter(w!("*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)
-        {
+        let r1 = core
+            .AddWebResourceRequestedFilter(w!("http://*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+        let r2 = core
+            .AddWebResourceRequestedFilter(w!("https://*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+        if let Err(err) = r1.and(r2) {
             log::warn!("AddWebResourceRequestedFilter failed: {err}");
             return;
         }
     }
 
     let handler = WebResourceRequestedEventHandler::create(Box::new(move |sender, args| {
+        if !*adblocker.enabled.borrow() {
+            return Ok(());
+        }
         let (Some(core), Some(args)) = (sender.as_ref(), args.as_ref()) else {
             return Ok(());
         };

@@ -78,7 +78,7 @@ impl TabManager {
                 }
             }
             if let Some(view) = &tab.view {
-                if !tab.waking && !tab.prewaking {
+                if !is_active || !tab.prewaking {
                     if let Err(err) = view.set_visible(is_active) {
                         log::warn!("Failed to set visibility for tab {}: {err}", tab.id);
                     }

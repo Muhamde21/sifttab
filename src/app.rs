@@ -1,8 +1,8 @@
-use std::fs::{self, OpenOptions};
+use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use tao::{event_loop::EventLoopProxy, window::Window};
@@ -46,24 +46,33 @@ pub enum UserEvent {
         tab_id: u32,
         playing: bool,
     },
-    SnapshotCaptured {
-        tab_id: u32,
-        ok: bool,
-    },
     AdBlocked {
         tab_id: u32,
     },
     AdblockListsUpdated,
 }
 
+pub struct LitePageCache {
+    pub newtab_dark: Vec<u8>,
+    pub newtab_light: Vec<u8>,
+    pub history: Vec<HistoryEntry>,
+    pub bookmarks: Vec<Bookmark>,
+    pub settings: Settings,
+    pub open_tabs: usize,
+    pub last_pws: f64,
+    pub dark_mode: bool,
+    pub runtime_ver: String,
+    pub flags_snapshot: String,
+}
+
 pub struct App {
     pub window: Window,
     pub web_context: WebContext,
     pub chrome_view: WebView,
-    pub snapshot_view: Option<WebView>,
     pub tab_manager: TabManager,
     pub proxy: EventLoopProxy<UserEvent>,
     pub tab_count: Arc<AtomicUsize>,
+    pub lite_cache: Arc<RwLock<LitePageCache>>,
     pub cache_dir: PathBuf,
     pub policy_log_path: PathBuf,
     pub session_path: PathBuf,
@@ -76,7 +85,6 @@ pub struct App {
     pub history: Vec<HistoryEntry>,
     pub bookmarks: Vec<Bookmark>,
     pub zoom_level: f64,
-    pub runtime_version: String,
     pub adblocker: Adblocker,
     pub policy_cooldown: u8,
     pub last_private_ws_mb: f64,
@@ -157,14 +165,42 @@ impl App {
         let runtime_version =
             webview2_ext::browser_version(&chrome_view).unwrap_or_else(|| String::from("Unknown"));
 
+        let newtab_tpl = include_str!("../ui/newtab.html")
+            .replace("/*__TOKENS__*/", include_str!("../ui/tokens.css"));
+        let newtab_dark = newtab_tpl
+            .replace(
+                "<html lang=\"en\">",
+                "<html lang=\"en\" data-theme=\"dark\">",
+            )
+            .into_bytes();
+        let newtab_light = newtab_tpl
+            .replace(
+                "<html lang=\"en\">",
+                "<html lang=\"en\" data-theme=\"light\">",
+            )
+            .into_bytes();
+
+        let lite_cache = Arc::new(RwLock::new(LitePageCache {
+            newtab_dark,
+            newtab_light,
+            history: history.clone(),
+            bookmarks: bookmarks.clone(),
+            settings: settings.clone(),
+            open_tabs: 1,
+            last_pws: 0.0,
+            dark_mode: initial_dark,
+            runtime_ver: runtime_version.clone(),
+            flags_snapshot: settings.experimental_flags.join(" "),
+        }));
+
         let mut app = Self {
             window,
             web_context,
             chrome_view,
-            snapshot_view: None,
             tab_manager: TabManager::new(),
             proxy,
             tab_count,
+            lite_cache,
             cache_dir,
             policy_log_path,
             session_path,
@@ -177,7 +213,6 @@ impl App {
             history,
             bookmarks,
             zoom_level: 1.0,
-            runtime_version,
             adblocker,
             policy_cooldown: 0,
             last_private_ws_mb: 0.0,
@@ -253,22 +288,6 @@ impl App {
                         }));
                     } catch (_) {}
                 }
-                let paintedSent = false;
-                function sendPainted() {
-                    if (paintedSent || !post) return;
-                    paintedSent = true;
-                    const emit = () => {
-                        try {
-                            post(JSON.stringify({ type: "page_painted" }));
-                        } catch (_) {}
-                    };
-                    // Hidden WebViews throttle rAF indefinitely until visible; emit directly when hidden.
-                    if (document.hidden) {
-                        emit();
-                    } else {
-                        requestAnimationFrame(() => requestAnimationFrame(emit));
-                    }
-                }
                 window.addEventListener("DOMContentLoaded", () => {
                     sendMeta();
                     if (post) {
@@ -280,12 +299,8 @@ impl App {
                     if (titleEl) {
                         new MutationObserver(sendMeta).observe(titleEl, { childList: true, characterData: true, subtree: true });
                     }
-                    setTimeout(sendPainted, 180);
                 });
-                window.addEventListener("load", () => {
-                    sendMeta();
-                    sendPainted();
-                });
+                window.addEventListener("load", sendMeta);
                 window.addEventListener("keydown", (e) => {
                     let action = null;
                     let num = null;
@@ -312,49 +327,38 @@ impl App {
             })();
             "#;
 
-        let flags_snapshot = self.settings.experimental_flags.join(" ");
-        let runtime_ver = self.runtime_version.clone();
-        let cache_snapshot = self.tab_manager.tabs.len();
-        let last_pws = self.last_private_ws_mb;
-        let history_html = render_history_html(&self.history);
-        let bookmarks_html = render_bookmarks_html(&self.bookmarks);
-        let settings_html = render_settings_html(&self.settings, last_pws, cache_snapshot);
-        let newtab_theme = if self.dark_mode { "dark" } else { "light" };
+        let lite_cache = Arc::clone(&self.lite_cache);
 
         let view = WebViewBuilder::with_web_context(&mut self.web_context)
             .with_bounds(content_rect(logical.width, logical.height))
             .with_custom_protocol("lite".into(), move |_webview_id, req| {
                 let uri = req.uri().to_string();
-                let body = if uri.contains("newtab") {
-                    include_str!("../ui/newtab.html")
-                        .replace(
-                            "<html lang=\"en\">",
-                            &format!("<html lang=\"en\" data-theme=\"{newtab_theme}\">"),
+                let body = if let Ok(c) = lite_cache.read() {
+                    if uri.contains("newtab") {
+                        if c.dark_mode {
+                            c.newtab_dark.clone()
+                        } else {
+                            c.newtab_light.clone()
+                        }
+                    } else if uri.contains("history") {
+                        render_history_html(&c.history).into_bytes()
+                    } else if uri.contains("bookmarks") {
+                        render_bookmarks_html(&c.bookmarks).into_bytes()
+                    } else if uri.contains("settings") {
+                        render_settings_html(&c.settings, c.last_pws, c.open_tabs).into_bytes()
+                    } else if uri.contains("diagnostics") {
+                        render_diagnostics_html(
+                            &c.runtime_ver,
+                            c.open_tabs,
+                            c.last_pws,
+                            &c.flags_snapshot,
                         )
-                        .replace("/*__TOKENS__*/", include_str!("../ui/tokens.css"))
                         .into_bytes()
-                } else if uri.contains("history") {
-                    history_html.as_bytes().to_vec()
-                } else if uri.contains("bookmarks") {
-                    bookmarks_html.as_bytes().to_vec()
-                } else if uri.contains("settings") {
-                    settings_html.as_bytes().to_vec()
-                } else if uri.contains("diagnostics") {
-                    format!(
-                        "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Lite Diagnostics</title>\
-                        <style>body{{font-family:'Segoe UI',sans-serif;padding:24px;background:#1e2024;color:#f2f4f8;}}\
-                        code{{background:#2b2d32;padding:2px 6px;border-radius:4px;}}</style></head><body>\
-                        <h2>Lite Browser Diagnostics</h2>\
-                        <p><b>WebView2 Runtime:</b> <code>{runtime_ver}</code></p>\
-                        <p><b>Open Tabs:</b> {cache_snapshot}</p>\
-                        <p><b>Last Private WS:</b> {last_pws:.1} MB</p>\
-                        <p><b>Experimental Flags:</b> <code>{flags_snapshot}</code></p>\
-                        <p><b>Tracking Prevention:</b> Balanced</p>\
-                        </body></html>"
-                    )
-                    .into_bytes()
+                    } else {
+                        b"<h1>Lite</h1><p>Unknown internal page.</p>".to_vec()
+                    }
                 } else {
-                    b"<h1>Lite</h1><p>Unknown internal page.</p>".to_vec()
+                    b"<h1>Lite</h1><p>Unavailable.</p>".to_vec()
                 };
                 Response::builder()
                     .header(CONTENT_TYPE, "text/html; charset=utf-8")
@@ -367,7 +371,10 @@ impl App {
             .with_initialization_script(init_script)
             .with_ipc_handler(move |req| {
                 if req.body().len() > 32 * 1024 {
-                    log::warn!("Dropped oversized page IPC payload ({} bytes)", req.body().len());
+                    log::warn!(
+                        "Dropped oversized page IPC payload ({} bytes)",
+                        req.body().len()
+                    );
                     return;
                 }
                 let sender_uri = req.uri().to_string();
@@ -421,7 +428,6 @@ impl App {
                 self.close_tab_or_reopen(id);
             }
             UiToRust::SwitchTab { id } => {
-                self.capture_leaving_active_snapshot(id);
                 if self.tab_manager.switch_to(id) {
                     self.wake_if_sleeping(id);
                     self.session_dirty = true;
@@ -429,7 +435,6 @@ impl App {
                 }
             }
             UiToRust::SwitchTabNumber { num } => {
-                self.capture_leaving_active_snapshot(0);
                 if let Some(id) = self.tab_manager.switch_to_number(num) {
                     self.wake_if_sleeping(id);
                     self.session_dirty = true;
@@ -474,14 +479,12 @@ impl App {
                 }
             }
             UiToRust::NextTab => {
-                self.capture_leaving_active_snapshot(0);
                 if let Some(id) = self.tab_manager.next_tab() {
                     self.wake_if_sleeping(id);
                     self.sync_ui();
                 }
             }
             UiToRust::PrevTab => {
-                self.capture_leaving_active_snapshot(0);
                 if let Some(id) = self.tab_manager.prev_tab() {
                     self.wake_if_sleeping(id);
                     self.sync_ui();
@@ -554,6 +557,9 @@ impl App {
                             &bounded_url,
                             &bounded_title,
                         );
+                        if let Ok(mut c) = self.lite_cache.write() {
+                            c.history = self.history.clone();
+                        }
                     }
                     self.sync_ui();
                 }
@@ -561,14 +567,7 @@ impl App {
             PageToRust::DomReady => {
                 self.apply_wake_restore(tab_id);
             }
-            PageToRust::PagePainted => {
-                if let Some(tab) = self.tab_manager.get_mut(tab_id) {
-                    if tab.prewaking {
-                        tab.prewake_painted = true;
-                    }
-                }
-                self.finish_wake_tab(tab_id);
-            }
+            PageToRust::PagePainted => {}
             PageToRust::SleepState {
                 sx,
                 sy,
@@ -655,6 +654,9 @@ impl App {
                     self.settings.performance_mode = performance_mode;
                     *self.adblocker.enabled.borrow_mut() = adblock_enabled;
                     self.settings.save(&self.settings_path);
+                    if let Ok(mut c) = self.lite_cache.write() {
+                        c.settings = self.settings.clone();
+                    }
                     self.sync_ui();
                 } else {
                     log::warn!(
@@ -669,6 +671,9 @@ impl App {
                     self.settings = Settings::default();
                     *self.adblocker.enabled.borrow_mut() = self.settings.adblock_enabled;
                     self.settings.save(&self.settings_path);
+                    if let Ok(mut c) = self.lite_cache.write() {
+                        c.settings = self.settings.clone();
+                    }
                     self.sync_ui();
                 } else {
                     log::warn!(
@@ -730,6 +735,9 @@ impl App {
                 if theme == "dark" || theme == "light" {
                     self.dark_mode = theme == "dark";
                     self.cli_theme = Some(theme.clone());
+                    if let Ok(mut c) = self.lite_cache.write() {
+                        c.dark_mode = self.dark_mode;
+                    }
                     webview2_ext::set_window_background(&self.window, self.dark_mode);
                     webview2_ext::set_default_background(&self.chrome_view, self.dark_mode);
                     for t in &self.tab_manager.tabs {
@@ -766,8 +774,11 @@ impl App {
 
     pub fn handle_memory_snapshot(&mut self, report: MemoryReport) {
         self.last_private_ws_mb = report.total_private_ws_mb;
+        if let Ok(mut c) = self.lite_cache.write() {
+            c.last_pws = self.last_private_ws_mb;
+            c.open_tabs = self.tab_manager.tabs.len();
+        }
         self.expire_stale_prewake();
-        self.finish_stale_waking_tabs();
         let heavy_warning = self.evaluate_budget_policy(&report);
 
         // Periodic 30s session save + debounced save when dirty.
@@ -1029,54 +1040,34 @@ impl App {
         }
         tab.sleeping_pending = true;
 
-        let sensitive = snapshot::is_sensitive_url(&tab.url);
-        if let Some(view) = &tab.view {
-            let extract_js = r#"(function() {
-                    try {
-                        const hasPwd = !!document.querySelector('input[type=password]');
-                        const f = [...document.querySelectorAll('input,textarea,select')]
-                            .filter(e => e.type !== 'password' && !(e.autocomplete || '').toLowerCase().startsWith('cc-'))
-                            .slice(0, 60)
-                            .map(e => ({ k: e.name || e.id || '', v: e.value || '', c: !!e.checked }))
-                            .filter(x => x.k);
-                        window.ipc.postMessage(JSON.stringify({
-                            type: "sleep_state",
-                            sx: window.scrollX || 0,
-                            sy: window.scrollY || 0,
-                            has_password: hasPwd,
-                            form_json: JSON.stringify(f)
-                        }));
-                    } catch (_) {}
-                })();"#;
-            let _ = view.evaluate_script(extract_js);
+        if !snapshot::is_sensitive_url(&tab.url) {
+            if let Some(view) = &tab.view {
+                let extract_js = r#"(function() {
+                        try {
+                            const hasPwd = !!document.querySelector('input[type=password]');
+                            const f = [...document.querySelectorAll('input,textarea,select')]
+                                .filter(e => e.type !== 'password' && !(e.autocomplete || '').toLowerCase().startsWith('cc-'))
+                                .slice(0, 60)
+                                .map(e => ({ k: e.name || e.id || '', v: e.value || '', c: !!e.checked }))
+                                .filter(x => x.k);
+                            window.ipc.postMessage(JSON.stringify({
+                                type: "sleep_state",
+                                sx: window.scrollX || 0,
+                                sy: window.scrollY || 0,
+                                has_password: hasPwd,
+                                form_json: JSON.stringify(f)
+                            }));
+                        } catch (_) {}
+                    })();"#;
+                let _ = view.evaluate_script(extract_js);
+            }
         }
 
-        let snap_exists = !sensitive && snapshot::snapshot_path(&self.cache_dir, id).exists();
         tab.view = None;
-        tab.has_snapshot = snap_exists;
+        tab.has_snapshot = false;
         tab.sleeping_pending = false;
         tab.state = TabState::Sleeping;
         self.sync_ui();
-    }
-
-    pub fn handle_snapshot_captured(&mut self, tab_id: u32, ok: bool) {
-        if self.tab_manager.active_id == Some(tab_id) {
-            if let Some(tab) = self.tab_manager.get_mut(tab_id) {
-                tab.sleeping_pending = false;
-            }
-            snapshot::remove_snapshot(&self.cache_dir, tab_id);
-            return;
-        }
-        if let Some(tab) = self.tab_manager.get_mut(tab_id) {
-            let was_pending_sleep = tab.sleeping_pending;
-            tab.sleeping_pending = false;
-            tab.has_snapshot = ok;
-            if was_pending_sleep && !tab.no_sleep {
-                tab.view = None;
-                tab.state = TabState::Sleeping;
-                self.sync_ui();
-            }
-        }
     }
 
     fn start_prewake(&mut self, id: u32) {
@@ -1136,109 +1127,36 @@ impl App {
         }
     }
 
-    fn capture_leaving_active_snapshot(&mut self, next_id: u32) {
-        let Some(old_id) = self.tab_manager.active_id else {
-            return;
-        };
-        if old_id == next_id {
-            return;
-        }
-        let Some(tab) = self.tab_manager.get_mut(old_id) else {
-            return;
-        };
-        if tab.state != TabState::Live || snapshot::is_sensitive_url(&tab.url) {
-            return;
-        }
-        if let Some(view) = &tab.view {
-            let out_path = snapshot::snapshot_path(&self.cache_dir, old_id);
-            snapshot::capture_tab_snapshot(view, old_id, out_path, self.proxy.clone());
-        }
-    }
-
-    fn finish_stale_waking_tabs(&mut self) {
-        let stale_ids: Vec<u32> = self
-            .tab_manager
-            .tabs
-            .iter()
-            .filter(|t| {
-                t.waking
-                    && t.waking_since
-                        .map(|s| s.elapsed().as_secs() >= 3)
-                        .unwrap_or(false)
-            })
-            .map(|t| t.id)
-            .collect();
-        for id in stale_ids {
-            self.finish_wake_tab(id);
-        }
-    }
-
     fn wake_if_sleeping(&mut self, id: u32) {
-        let (
-            is_sleeping,
-            is_prewaking,
-            prewake_painted,
-            is_waking,
-            has_view,
-            url,
-            title,
-            has_snapshot,
-        ) = match self.tab_manager.get_mut(id) {
+        let (is_sleeping, is_prewaking, has_view, url) = match self.tab_manager.get_mut(id) {
             Some(t) => (
                 t.state == TabState::Sleeping,
                 t.prewaking,
-                t.prewake_painted,
-                t.waking,
                 t.view.is_some(),
                 t.url.clone(),
-                t.title.clone(),
-                t.has_snapshot,
             ),
             None => return,
         };
         if is_prewaking {
             self.prewake_tab = None;
-            if !prewake_painted {
-                self.show_snapshot_overlay(id, has_snapshot, &title, &url);
-                log::info!("Waking sleeping tab {id} ({url})");
-                if let Some(tab) = self.tab_manager.get_mut(id) {
-                    tab.prewaking = false;
-                    tab.prewake_painted = false;
-                    tab.state = TabState::Live;
-                    tab.waking = true;
-                    tab.waking_since = Some(Instant::now());
-                }
-                return;
-            }
             if let Some(tab) = self.tab_manager.get_mut(id) {
                 tab.prewaking = false;
                 tab.prewake_painted = false;
                 tab.state = TabState::Live;
+                tab.waking = true;
                 if let Some(view) = &tab.view {
                     let _ = view.set_visible(true);
                 }
             }
             self.apply_wake_restore(id);
-            self.snapshot_view = None;
-            snapshot::remove_snapshot(&self.cache_dir, id);
-            return;
-        }
-        if is_waking && has_view {
-            if self.snapshot_view.is_none() {
-                self.show_snapshot_overlay(id, has_snapshot, &title, &url);
-                log::info!("Waking sleeping tab {id} ({url})");
-            }
             return;
         }
         if !is_sleeping && has_view {
-            self.snapshot_view = None;
             return;
         }
 
-        self.show_snapshot_overlay(id, has_snapshot, &title, &url);
-        log::info!("Waking sleeping tab {id} ({url})");
-
-        match self.build_tab_webview(id, &url, false) {
+        log::info!("Waking sleeping tab {id} ({url}) directly");
+        match self.build_tab_webview(id, &url, true) {
             Ok(view) => {
                 if let Some(tab) = self.tab_manager.get_mut(id) {
                     tab.view = Some(view);
@@ -1253,39 +1171,6 @@ impl App {
         }
     }
 
-    fn show_snapshot_overlay(&mut self, tab_id: u32, has_snapshot: bool, title: &str, url: &str) {
-        let snap_path = snapshot::snapshot_path(&self.cache_dir, tab_id);
-        let bg = if self.dark_mode { "#16181d" } else { "#eef1f5" };
-        let html = if has_snapshot {
-            if let Ok(bytes) = fs::read(&snap_path) {
-                let b64 = base64_encode(&bytes);
-                format!(
-                    r#"<!DOCTYPE html><html><body style="margin:0;background:{bg};display:flex;align-items:flex-start;justify-content:center;overflow:hidden;">
-                    <img src="data:image/jpeg;base64,{b64}" style="width:100%;height:auto;display:block;"/>
-                    </body></html>"#
-                )
-            } else {
-                render_waking_placeholder(title, url, self.dark_mode)
-            }
-        } else {
-            render_waking_placeholder(title, url, self.dark_mode)
-        };
-        let logical = self
-            .window
-            .inner_size()
-            .to_logical::<u32>(self.window.scale_factor());
-
-        if let Ok(overlay) = WebViewBuilder::with_web_context(&mut self.web_context)
-            .with_bounds(content_rect(logical.width, logical.height))
-            .with_background_color(webview2_ext::theme_background_rgba(self.dark_mode))
-            .with_html(html)
-            .build_as_child(&self.window)
-        {
-            webview2_ext::set_default_background(&overlay, self.dark_mode);
-            self.snapshot_view = Some(overlay);
-        }
-    }
-
     fn apply_wake_restore(&mut self, tab_id: u32) {
         let Some(tab) = self.tab_manager.get_mut(tab_id) else {
             return;
@@ -1293,6 +1178,8 @@ impl App {
         if !tab.waking {
             return;
         }
+        tab.waking = false;
+        tab.waking_since = None;
         let sx = tab.scroll_x;
         let sy = tab.scroll_y;
         let form_json = tab
@@ -1321,30 +1208,6 @@ impl App {
             );
             let _ = view.evaluate_script(&restore_js);
         }
-    }
-
-    fn finish_wake_tab(&mut self, tab_id: u32) {
-        let is_active = self.tab_manager.active_id == Some(tab_id);
-        let Some(tab) = self.tab_manager.get_mut(tab_id) else {
-            return;
-        };
-        if !tab.waking {
-            return;
-        }
-        log::info!("Finished waking tab {tab_id} (active={is_active})");
-        if let Some(view) = &tab.view {
-            let _ = view.set_visible(is_active);
-        }
-        tab.waking = false;
-        tab.waking_since = None;
-        tab.prewaking = false;
-        tab.prewake_painted = false;
-        tab.has_snapshot = false;
-        if is_active {
-            self.snapshot_view = None;
-        }
-        snapshot::remove_snapshot(&self.cache_dir, tab_id);
-        self.sync_ui();
     }
 
     pub fn handle_suspend_result(&mut self, tab_id: u32, ok: bool) {
@@ -1385,6 +1248,9 @@ impl App {
             return;
         };
         storage::toggle_bookmark(&self.bookmarks_path, &mut self.bookmarks, &url, &title);
+        if let Ok(mut c) = self.lite_cache.write() {
+            c.bookmarks = self.bookmarks.clone();
+        }
         self.sync_ui();
     }
 
@@ -1501,7 +1367,6 @@ impl App {
     }
 
     fn close_tab_or_reopen(&mut self, id: u32) {
-        snapshot::remove_snapshot(&self.cache_dir, id);
         self.tab_manager.close_tab(id);
         self.tab_count
             .store(self.tab_manager.tabs.len(), Ordering::Relaxed);
@@ -1523,9 +1388,6 @@ impl App {
             .to_logical::<u32>(self.window.scale_factor());
         let _ = self.chrome_view.set_bounds(chrome_rect(logical.width));
         let content = content_rect(logical.width, logical.height);
-        if let Some(overlay) = &self.snapshot_view {
-            let _ = overlay.set_bounds(content);
-        }
         for tab in &self.tab_manager.tabs {
             if let Some(view) = &tab.view {
                 let _ = view.set_bounds(content);
@@ -1573,28 +1435,24 @@ impl App {
     }
 }
 
-fn base64_encode(input: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
-    for chunk in input.chunks(3) {
-        let b0 = chunk[0] as u32;
-        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
-        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
-        let n = (b0 << 16) | (b1 << 8) | b2;
-        out.push(TABLE[((n >> 18) & 63) as usize] as char);
-        out.push(TABLE[((n >> 12) & 63) as usize] as char);
-        out.push(if chunk.len() > 1 {
-            TABLE[((n >> 6) & 63) as usize] as char
-        } else {
-            '='
-        });
-        out.push(if chunk.len() > 2 {
-            TABLE[(n & 63) as usize] as char
-        } else {
-            '='
-        });
-    }
-    out
+fn render_diagnostics_html(
+    runtime_ver: &str,
+    open_tabs: usize,
+    last_pws: f64,
+    flags_snapshot: &str,
+) -> String {
+    format!(
+        "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Lite Diagnostics</title>\
+        <style>body{{font-family:'Segoe UI',sans-serif;padding:24px;background:#1e2024;color:#f2f4f8;}}\
+        code{{background:#2b2d32;padding:2px 6px;border-radius:4px;}}</style></head><body>\
+        <h2>Lite Browser Diagnostics</h2>\
+        <p><b>WebView2 Runtime:</b> <code>{runtime_ver}</code></p>\
+        <p><b>Open Tabs:</b> {open_tabs}</p>\
+        <p><b>Last Private WS:</b> {last_pws:.1} MB</p>\
+        <p><b>Experimental Flags:</b> <code>{flags_snapshot}</code></p>\
+        <p><b>Tracking Prevention:</b> Balanced</p>\
+        </body></html>"
+    )
 }
 
 fn chrome_rect(width: u32) -> Rect {
@@ -1735,24 +1593,6 @@ fn escape_html(s: &str) -> String {
         .replace('>', "&gt;")
         .replace('"', "&quot;")
         .replace('\'', "&#39;")
-}
-
-fn render_waking_placeholder(title: &str, url: &str, dark: bool) -> String {
-    let t = escape_html(title);
-    let u = escape_html(url);
-    let (bg, fg) = if dark {
-        ("#16181d", "#eef1f6")
-    } else {
-        ("#eef1f5", "#181b20")
-    };
-    format!(
-        r#"<!DOCTYPE html><html><head><meta charset='utf-8'><style>
-        *{{box-sizing:border-box;}}
-        html,body{{margin:0;height:100vh;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;
-        font-family:system-ui,'Segoe UI',sans-serif;background:{bg};color:{fg};padding:24px;text-align:center;}}
-        .t{{font-size:16px;font-weight:600;margin-bottom:6px;}} .u{{font-size:12px;opacity:.7;word-break:break-all;max-width:520px;}}
-        </style></head><body><div class='t'>Waking: {t}</div><div class='u'>{u}</div></body></html>"#
-    )
 }
 
 fn build_chrome_html() -> String {

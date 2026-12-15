@@ -14,7 +14,6 @@ env_logger = "0.11"
 webview2-com = "0.36"
 windows-core = "0.60"
 adblock = "0.13.7"
-image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 windows = { version = "0.60", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",

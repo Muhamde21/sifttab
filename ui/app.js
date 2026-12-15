@@ -62,6 +62,12 @@
     });
     el.appendChild(close);
 
+    el.addEventListener("mousedown", (e) => {
+      if (e.button === 0 && el.dataset.state === "sleeping") {
+        send({ type: "prewake_hover", id: tab.id });
+      }
+    });
+
     el.addEventListener("click", () => {
       send({ type: "switch_tab", id: tab.id });
     });
@@ -71,7 +77,7 @@
       if (el.dataset.state === "sleeping") {
         hoverTimer = setTimeout(() => {
           send({ type: "prewake_hover", id: tab.id });
-        }, 150);
+        }, 50);
       }
     });
     el.addEventListener("mouseleave", () => {

@@ -119,9 +119,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 UserEvent::AudioStateChanged { tab_id, playing } => {
                     app.handle_audio_changed(tab_id, playing);
                 }
-                UserEvent::SnapshotCaptured { tab_id, ok } => {
-                    app.handle_snapshot_captured(tab_id, ok);
-                }
                 UserEvent::AdBlocked { tab_id } => {
                     app.handle_ad_blocked(tab_id);
                 }
