@@ -20,6 +20,9 @@ pub struct Settings {
     pub experimental_flags: Vec<String>,
     pub search_engine: String,
     pub performance_mode: bool,
+    pub download_connections: usize,
+    pub max_concurrent_downloads: usize,
+    pub download_speed_limit_kbps: u64,
 }
 
 impl Default for Settings {
@@ -41,6 +44,9 @@ impl Default for Settings {
             )],
             search_engine: String::from("duckduckgo"),
             performance_mode: false,
+            download_connections: 4,
+            max_concurrent_downloads: 3,
+            download_speed_limit_kbps: 0,
         }
     }
 }

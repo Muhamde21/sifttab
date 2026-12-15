@@ -13,6 +13,8 @@ use wry::{
 };
 
 use crate::adblock::{self, Adblocker};
+use crate::downloader::state::ProbeMetadata;
+use crate::downloader::{DownloadManager, DownloadRequest, DownloaderConfig};
 use crate::ipc::{
     normalize_address_input, normalize_address_input_with_engine, PageToRust, RustToUi, UiToRust,
 };
@@ -50,11 +52,46 @@ pub enum UserEvent {
         tab_id: u32,
     },
     AdblockListsUpdated,
+    DownloadRequested {
+        tab_id: u32,
+        deferral_id: u64,
+        url: String,
+        suggested_name: Option<String>,
+        mime_type: String,
+        referrer: Option<String>,
+        cookies: Option<String>,
+    },
+    DownloadProbeFinished {
+        tab_id: u32,
+        deferral_id: u64,
+        url: String,
+        suggested_name: Option<String>,
+        mime_type: String,
+        referrer: Option<String>,
+        cookies: Option<String>,
+        probe_result: Result<ProbeMetadata, String>,
+    },
+    DownloadsUpdated,
+    BenchNativeDone {
+        ok: bool,
+    },
+}
+
+pub struct BenchDownloadState {
+    pub mode: String,
+    pub out_log: PathBuf,
+    pub started: Instant,
+    pub dl_id: Option<u64>,
+    pub native_target: Option<PathBuf>,
+    pub peak_total_pws_mb: f64,
+    pub peak_main_pws_mb: f64,
 }
 
 pub struct LitePageCache {
     pub newtab_dark: Vec<u8>,
     pub newtab_light: Vec<u8>,
+    pub downloads_dark: Vec<u8>,
+    pub downloads_light: Vec<u8>,
     pub history: Vec<HistoryEntry>,
     pub bookmarks: Vec<Bookmark>,
     pub settings: Settings,
@@ -72,6 +109,8 @@ pub struct App {
     pub tab_manager: TabManager,
     pub proxy: EventLoopProxy<UserEvent>,
     pub tab_count: Arc<AtomicUsize>,
+    pub dl_active_count: Arc<AtomicUsize>,
+    pub download_manager: DownloadManager,
     pub lite_cache: Arc<RwLock<LitePageCache>>,
     pub cache_dir: PathBuf,
     pub policy_log_path: PathBuf,
@@ -96,6 +135,7 @@ pub struct App {
     pub demo_sleep_20_triggered: bool,
     pub cli_theme: Option<String>,
     pub dark_mode: bool,
+    pub bench_dl: Option<BenchDownloadState>,
 }
 
 impl App {
@@ -149,6 +189,22 @@ impl App {
             .build_as_child(&window)?;
 
         let tab_count = Arc::new(AtomicUsize::new(0));
+        let dl_active_count = Arc::new(AtomicUsize::new(0));
+        let downloads_dir = resolve_downloads_dir();
+        let download_manager = DownloadManager::new(
+            downloads_dir,
+            DownloaderConfig {
+                connections: settings.download_connections,
+                max_concurrent: settings.max_concurrent_downloads,
+                speed_limit_kbps: settings.download_speed_limit_kbps,
+            },
+            Some(proxy.clone()),
+        )
+        .map_err(|err| {
+            log::error!("DownloadManager init failed: {err}");
+            wry::Error::InitScriptError
+        })?;
+        dl_active_count.store(download_manager.active_count(), Ordering::Relaxed);
         let adblocker = Adblocker::init(
             data_root.join("adblock"),
             settings.adblock_whitelist.clone(),
@@ -160,13 +216,18 @@ impl App {
         let csv_path = data_root.join("memory_log.csv");
         let policy_log_path = data_root.join("policy_log.txt");
         let session_path = data_root.join("session.json");
-        memory_monitor::start_monitor(proxy.clone(), Arc::clone(&tab_count), csv_path);
+        memory_monitor::start_monitor(
+            proxy.clone(),
+            Arc::clone(&tab_count),
+            Arc::clone(&dl_active_count),
+            csv_path,
+        );
 
         let runtime_version =
             webview2_ext::browser_version(&chrome_view).unwrap_or_else(|| String::from("Unknown"));
 
-        let newtab_tpl = include_str!("../ui/newtab.html")
-            .replace("/*__TOKENS__*/", include_str!("../ui/tokens.css"));
+        let tokens_css = include_str!("../ui/tokens.css");
+        let newtab_tpl = include_str!("../ui/newtab.html").replace("/*__TOKENS__*/", tokens_css);
         let newtab_dark = newtab_tpl
             .replace(
                 "<html lang=\"en\">",
@@ -180,9 +241,25 @@ impl App {
             )
             .into_bytes();
 
+        let dl_tpl = include_str!("../ui/downloads.html").replace("/*__TOKENS__*/", tokens_css);
+        let downloads_dark = dl_tpl
+            .replace(
+                "<html lang=\"en\">",
+                "<html lang=\"en\" data-theme=\"dark\">",
+            )
+            .into_bytes();
+        let downloads_light = dl_tpl
+            .replace(
+                "<html lang=\"en\">",
+                "<html lang=\"en\" data-theme=\"light\">",
+            )
+            .into_bytes();
+
         let lite_cache = Arc::new(RwLock::new(LitePageCache {
             newtab_dark,
             newtab_light,
+            downloads_dark,
+            downloads_light,
             history: history.clone(),
             bookmarks: bookmarks.clone(),
             settings: settings.clone(),
@@ -200,6 +277,8 @@ impl App {
             tab_manager: TabManager::new(),
             proxy,
             tab_count,
+            dl_active_count,
+            download_manager,
             lite_cache,
             cache_dir,
             policy_log_path,
@@ -224,6 +303,7 @@ impl App {
             demo_sleep_20_triggered: false,
             cli_theme: None,
             dark_mode: initial_dark,
+            bench_dl: None,
         };
 
         if !app.restore_session() {
@@ -314,6 +394,7 @@ impl App {
                     else if (e.ctrlKey && !e.shiftKey && e.key === "Tab") action = "next_tab";
                     else if (e.ctrlKey && e.shiftKey && e.key === "Tab") action = "prev_tab";
                     else if (e.ctrlKey && e.key.toLowerCase() === "l") action = "focus_address";
+                    else if (e.ctrlKey && e.key.toLowerCase() === "j") action = "downloads";
                     else if (e.key === "F5" || (e.ctrlKey && e.key.toLowerCase() === "r")) action = "reload";
                     else if (e.altKey && e.key === "ArrowLeft") action = "back";
                     else if (e.altKey && e.key === "ArrowRight") action = "forward";
@@ -339,6 +420,12 @@ impl App {
                             c.newtab_dark.clone()
                         } else {
                             c.newtab_light.clone()
+                        }
+                    } else if uri.contains("downloads") {
+                        if c.dark_mode {
+                            c.downloads_dark.clone()
+                        } else {
+                            c.downloads_light.clone()
                         }
                     } else if uri.contains("history") {
                         render_history_html(&c.history).into_bytes()
@@ -408,6 +495,11 @@ impl App {
         webview2_ext::attach_navigation_guard(&view);
         webview2_ext::attach_audio_listener(&view, id, self.proxy.clone());
         webview2_ext::attach_adblock_filter(&view, id, self.adblocker.clone(), self.proxy.clone());
+        if let Some(target) = self.bench_dl.as_ref().and_then(|b| b.native_target.clone()) {
+            webview2_ext::attach_native_download_bench(&view, target, self.proxy.clone());
+        } else {
+            webview2_ext::attach_download_interceptor(&view, id, self.proxy.clone());
+        }
         Ok(view)
     }
 
@@ -623,6 +715,9 @@ impl App {
                         }
                     }
                     "focus_address" => self.focus_address_bar(),
+                    "downloads" => {
+                        let _ = self.create_tab(Some(String::from("lite://downloads")), true);
+                    }
                     "reload" => self.handle_ui_message(UiToRust::Reload),
                     "back" => self.handle_ui_message(UiToRust::Back),
                     "forward" => self.handle_ui_message(UiToRust::Forward),
@@ -639,6 +734,9 @@ impl App {
                 adblock_enabled,
                 search_engine,
                 performance_mode,
+                download_connections,
+                max_concurrent_downloads,
+                download_speed_limit_kbps,
             } => {
                 let is_settings_origin = sender_uri.starts_with("lite://settings")
                     && self.tab_manager.active_id == Some(tab_id);
@@ -652,6 +750,14 @@ impl App {
                     self.settings.adblock_enabled = adblock_enabled;
                     self.settings.search_engine = search_engine;
                     self.settings.performance_mode = performance_mode;
+                    self.settings.download_connections = download_connections.clamp(1, 8);
+                    self.settings.max_concurrent_downloads = max_concurrent_downloads.clamp(1, 6);
+                    self.settings.download_speed_limit_kbps = download_speed_limit_kbps;
+                    self.download_manager.update_config(DownloaderConfig {
+                        connections: self.settings.download_connections,
+                        max_concurrent: self.settings.max_concurrent_downloads,
+                        speed_limit_kbps: self.settings.download_speed_limit_kbps,
+                    });
                     *self.adblocker.enabled.borrow_mut() = adblock_enabled;
                     self.settings.save(&self.settings_path);
                     if let Ok(mut c) = self.lite_cache.write() {
@@ -669,6 +775,11 @@ impl App {
                     && self.tab_manager.active_id == Some(tab_id);
                 if is_settings_origin {
                     self.settings = Settings::default();
+                    self.download_manager.update_config(DownloaderConfig {
+                        connections: self.settings.download_connections,
+                        max_concurrent: self.settings.max_concurrent_downloads,
+                        speed_limit_kbps: self.settings.download_speed_limit_kbps,
+                    });
                     *self.adblocker.enabled.borrow_mut() = self.settings.adblock_enabled;
                     self.settings.save(&self.settings_path);
                     if let Ok(mut c) = self.lite_cache.write() {
@@ -678,6 +789,22 @@ impl App {
                 } else {
                     log::warn!(
                         "Blocked unauthorized reset_settings IPC from tab {tab_id} ({sender_uri})"
+                    );
+                }
+            }
+            PageToRust::DownloadCommand {
+                action,
+                id,
+                url,
+                sha256,
+            } => {
+                let is_dl_origin = sender_uri.starts_with("lite://downloads")
+                    && self.tab_manager.active_id == Some(tab_id);
+                if is_dl_origin {
+                    self.handle_download_command(&action, id, url, sha256);
+                } else {
+                    log::warn!(
+                        "Blocked unauthorized download_command IPC from tab {tab_id} ({sender_uri})"
                     );
                 }
             }
@@ -770,9 +897,67 @@ impl App {
                 }
             }
         }
+        if let Some(pos) = args.iter().position(|a| a == "--bench-dl") {
+            if let (Some(url), Some(mode), Some(out_log)) =
+                (args.get(pos + 1), args.get(pos + 2), args.get(pos + 3))
+            {
+                let out_path = PathBuf::from(out_log);
+                if mode == "webview2" {
+                    let native_target = resolve_data_root()
+                        .join("bench_tmp")
+                        .join("native_bench.bin");
+                    let _ = std::fs::remove_file(&native_target);
+                    self.bench_dl = Some(BenchDownloadState {
+                        mode: mode.clone(),
+                        out_log: out_path,
+                        started: Instant::now(),
+                        dl_id: None,
+                        native_target: Some(native_target),
+                        peak_total_pws_mb: 0.0,
+                        peak_main_pws_mb: 0.0,
+                    });
+                    if let Ok(v) = self.build_tab_webview(99, url, true) {
+                        if let Some(first) = self.tab_manager.tabs.first_mut() {
+                            first.view = Some(v);
+                            first.url = url.clone();
+                        }
+                    }
+                } else if let Ok(conns) = mode.parse::<usize>() {
+                    self.download_manager.update_config(DownloaderConfig {
+                        connections: conns.clamp(1, 8),
+                        max_concurrent: 1,
+                        speed_limit_kbps: 0,
+                    });
+                    let req = DownloadRequest {
+                        url: url.clone(),
+                        suggested_name: Some(format!("bench_{conns}.bin")),
+                        mime_type: String::from("application/octet-stream"),
+                        referrer: None,
+                        cookies: None,
+                        expected_sha256: None,
+                        source_tab_id: None,
+                    };
+                    if let Ok(dl_id) = self.download_manager.enqueue_download(req, None) {
+                        self.bench_dl = Some(BenchDownloadState {
+                            mode: mode.clone(),
+                            out_log: out_path,
+                            started: Instant::now(),
+                            dl_id: Some(dl_id),
+                            native_target: None,
+                            peak_total_pws_mb: 0.0,
+                            peak_main_pws_mb: 0.0,
+                        });
+                    }
+                }
+            }
+        }
     }
 
     pub fn handle_memory_snapshot(&mut self, report: MemoryReport) {
+        if let Some(bench) = &mut self.bench_dl {
+            bench.peak_total_pws_mb = bench.peak_total_pws_mb.max(report.total_private_ws_mb);
+            bench.peak_main_pws_mb = bench.peak_main_pws_mb.max(report.main_private_ws_mb);
+        }
         self.last_private_ws_mb = report.total_private_ws_mb;
         if let Ok(mut c) = self.lite_cache.write() {
             c.last_pws = self.last_private_ws_mb;
@@ -890,6 +1075,7 @@ impl App {
                 Some(t.id) != self.tab_manager.active_id
                     && Some(t.id) != self.tab_manager.previous_id
                     && !t.no_sleep
+                    && !self.download_manager.is_tab_active_download(t.id)
             })
             .map(|t| t.id)
             .collect();
@@ -931,6 +1117,7 @@ impl App {
                     && Some(t.id) != self.tab_manager.previous_id
                     && t.state == TabState::Live
                     && !t.no_sleep
+                    && !self.download_manager.is_tab_active_download(t.id)
                     && !t.sleeping_pending
                     && t.last_active.elapsed().as_secs() >= idle_secs
             })
@@ -955,6 +1142,7 @@ impl App {
                     && Some(t.id) != self.tab_manager.previous_id
                     && t.state == TabState::Live
                     && !t.no_sleep
+                    && !self.download_manager.is_tab_active_download(t.id)
                     && !t.sleeping_pending
             })
             .min_by_key(|t| t.last_active)
@@ -970,6 +1158,7 @@ impl App {
                     && Some(t.id) != self.tab_manager.previous_id
                     && t.state == TabState::Suspended
                     && !t.no_sleep
+                    && !self.download_manager.is_tab_active_download(t.id)
                     && !t.sleeping_pending
             })
             .min_by_key(|t| t.last_active)
@@ -1008,7 +1197,10 @@ impl App {
         let Some(tab) = self.tab_manager.get_mut(id) else {
             return;
         };
-        if tab.state != TabState::Live || tab.no_sleep {
+        if tab.state != TabState::Live
+            || tab.no_sleep
+            || self.download_manager.is_tab_active_download(id)
+        {
             return;
         }
         if let Some(view) = &tab.view {
@@ -1033,6 +1225,7 @@ impl App {
         if Some(id) == active_id
             || Some(id) == previous_id
             || tab.no_sleep
+            || self.download_manager.is_tab_active_download(id)
             || tab.state == TabState::Sleeping
             || tab.sleeping_pending
         {
@@ -1239,6 +1432,221 @@ impl App {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn handle_download_requested(
+        &mut self,
+        tab_id: u32,
+        deferral_id: u64,
+        url: String,
+        suggested_name: Option<String>,
+        mime_type: String,
+        referrer: Option<String>,
+        cookies: Option<String>,
+    ) {
+        let proxy = self.proxy.clone();
+        let url_c = url.clone();
+        let ref_c = referrer.clone();
+        let cookies_c = cookies.clone();
+        self.download_manager
+            .probe_async(url, cookies, referrer, move |probe_result| {
+                let _ = proxy.send_event(UserEvent::DownloadProbeFinished {
+                    tab_id,
+                    deferral_id,
+                    url: url_c,
+                    suggested_name,
+                    mime_type,
+                    referrer: ref_c,
+                    cookies: cookies_c,
+                    probe_result,
+                });
+            });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn handle_download_probe_finished(
+        &mut self,
+        tab_id: u32,
+        deferral_id: u64,
+        url: String,
+        suggested_name: Option<String>,
+        mime_type: String,
+        referrer: Option<String>,
+        cookies: Option<String>,
+        probe_result: Result<ProbeMetadata, String>,
+    ) {
+        match probe_result {
+            Ok(probe) => {
+                let req = DownloadRequest {
+                    url: url.clone(),
+                    suggested_name,
+                    mime_type,
+                    referrer,
+                    cookies,
+                    expected_sha256: None,
+                    source_tab_id: Some(tab_id),
+                };
+                match self.download_manager.enqueue_download(req, Some(probe)) {
+                    Ok(dl_id) => {
+                        webview2_ext::complete_download_deferral(deferral_id, true);
+                        log::info!(
+                            "Intercepted download #{dl_id} from tab {tab_id}: {}",
+                            crate::storage::sanitize_history_url(&url)
+                        );
+                        self.sync_ui();
+                    }
+                    Err(reason) => {
+                        log::warn!("Falling back to WebView2 download ({reason})");
+                        webview2_ext::complete_download_deferral(deferral_id, false);
+                    }
+                }
+            }
+            Err(reason) => {
+                log::info!(
+                    "Probe failed ({reason}); falling back to native WebView2 download for {}",
+                    crate::storage::sanitize_history_url(&url)
+                );
+                webview2_ext::complete_download_deferral(deferral_id, false);
+            }
+        }
+    }
+
+    pub fn handle_downloads_updated(&mut self) {
+        self.dl_active_count
+            .store(self.download_manager.active_count(), Ordering::Relaxed);
+        let views = self.download_manager.list_views();
+        if let Some(dl_id) = self.bench_dl.as_ref().and_then(|b| b.dl_id) {
+            if let Some(item) = views.iter().find(|v| v.id == dl_id) {
+                if matches!(
+                    item.status,
+                    crate::downloader::state::DownloadStatus::Completed
+                        | crate::downloader::state::DownloadStatus::Failed
+                ) {
+                    let ok = item.status == crate::downloader::state::DownloadStatus::Completed;
+                    let tp = PathBuf::from(&item.target_path);
+                    self.finish_bench_dl(ok, tp);
+                    return;
+                }
+            }
+        }
+        if let Ok(json) = serde_json::to_string(&views) {
+            let script =
+                format!("if (window.__onDownloadsUpdate) window.__onDownloadsUpdate({json});");
+            for tab in &self.tab_manager.tabs {
+                if tab.url.starts_with("lite://downloads") {
+                    if let Some(view) = &tab.view {
+                        let _ = view.evaluate_script(&script);
+                    }
+                }
+            }
+        }
+        self.sync_ui();
+    }
+
+    pub fn handle_bench_native_done(&mut self, ok: bool) {
+        if let Some(tp) = self.bench_dl.as_ref().and_then(|b| b.native_target.clone()) {
+            self.finish_bench_dl(ok, tp);
+        }
+    }
+
+    fn finish_bench_dl(&mut self, ok: bool, target_path: PathBuf) {
+        let Some(bench) = self.bench_dl.take() else {
+            return;
+        };
+        let elapsed_ms = bench.started.elapsed().as_millis().max(1);
+        let bytes = std::fs::metadata(&target_path)
+            .map(|m| m.len())
+            .unwrap_or(0);
+        let mbps = (bytes as f64 / (1024.0 * 1024.0)) / (elapsed_ms as f64 / 1000.0);
+        let sha = if ok && target_path.exists() {
+            crate::downloader::state::compute_file_sha256(&target_path)
+                .unwrap_or_else(|_| String::from("err"))
+        } else {
+            String::from("failed")
+        };
+        let cur_tree = memory_monitor::sample_process_tree(std::process::id());
+        let peak_total = bench.peak_total_pws_mb.max(cur_tree.total_private_ws_mb);
+        let peak_main = bench.peak_main_pws_mb.max(cur_tree.main_private_ws_mb);
+        if let Ok(mut f) = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&bench.out_log)
+        {
+            let _ = writeln!(
+                f,
+                "mode={},ok={},bytes={},elapsed_ms={},mbps={:.2},peak_total_pws={:.1},peak_main_pws={:.1},sha256={}",
+                bench.mode, ok, bytes, elapsed_ms, mbps, peak_total, peak_main, sha
+            );
+        }
+        let _ = std::fs::remove_file(&target_path);
+        self.shutdown();
+        std::process::exit(0);
+    }
+
+    fn handle_download_command(
+        &mut self,
+        action: &str,
+        id: Option<u64>,
+        url: Option<String>,
+        sha256: Option<String>,
+    ) {
+        match action {
+            "start" => {
+                if let Some(u) = url {
+                    let req = DownloadRequest {
+                        url: u,
+                        suggested_name: None,
+                        mime_type: String::from("application/octet-stream"),
+                        referrer: None,
+                        cookies: None,
+                        expected_sha256: sha256,
+                        source_tab_id: None,
+                    };
+                    if let Err(err) = self.download_manager.enqueue_download(req, None) {
+                        log::warn!("Manual download failed to enqueue: {err}");
+                    }
+                }
+            }
+            "pause" => {
+                if let Some(dl_id) = id {
+                    self.download_manager.pause(dl_id);
+                }
+            }
+            "resume" => {
+                if let Some(dl_id) = id {
+                    self.download_manager.resume(dl_id);
+                }
+            }
+            "cancel" => {
+                if let Some(dl_id) = id {
+                    self.download_manager.cancel(dl_id);
+                }
+            }
+            "open_file" => {
+                if let Some(dl_id) = id {
+                    if let Err(e) = self.download_manager.open_file(dl_id) {
+                        log::warn!("Open file failed: {e}");
+                    }
+                }
+            }
+            "open_folder" => {
+                if let Some(dl_id) = id {
+                    if let Err(e) = self.download_manager.open_folder(dl_id) {
+                        log::warn!("Open folder failed: {e}");
+                    }
+                }
+            }
+            "verify_sha256" => {
+                if let (Some(dl_id), Some(h)) = (id, sha256) {
+                    self.download_manager.verify_sha256(dl_id, h);
+                }
+            }
+            "refresh" => {
+                self.handle_downloads_updated();
+            }
+            _ => {}
+        }
+    }
+
     fn toggle_active_bookmark(&mut self) {
         let Some((url, title)) = self
             .tab_manager
@@ -1332,6 +1740,7 @@ impl App {
     }
 
     pub fn shutdown(&mut self) {
+        self.download_manager.shutdown();
         self.save_session_now();
         snapshot::cleanup_all_snapshots(&self.cache_dir);
     }
@@ -1419,13 +1828,23 @@ impl App {
             })
             .unwrap_or(false);
         let active_bookmarked = self.bookmarks.iter().any(|b| b.url == active_url);
+        let active_downloads = self.download_manager.active_count();
+        self.dl_active_count
+            .store(active_downloads, Ordering::Relaxed);
+        let mut ui_tabs = self.tab_manager.ui_state();
+        for t in &mut ui_tabs {
+            if self.download_manager.is_tab_active_download(t.id) {
+                t.no_sleep = true;
+            }
+        }
         let payload = RustToUi::SyncState {
-            tabs: self.tab_manager.ui_state(),
+            tabs: ui_tabs,
             active_url,
             active_blocked,
             active_whitelisted,
             active_bookmarked,
             performance_mode: self.settings.performance_mode,
+            active_downloads,
         };
         if let Ok(json) = serde_json::to_string(&payload) {
             let _ = self
@@ -1481,6 +1900,16 @@ fn resolve_user_data_dir() -> PathBuf {
     resolve_data_root().join("UserData")
 }
 
+fn resolve_downloads_dir() -> PathBuf {
+    if let Ok(profile) = std::env::var("USERPROFILE") {
+        let p = PathBuf::from(profile).join("Downloads");
+        if p.exists() || std::fs::create_dir_all(&p).is_ok() {
+            return p;
+        }
+    }
+    resolve_data_root().join("Downloads")
+}
+
 fn render_settings_html(s: &Settings, last_pws: f64, open_tabs: usize) -> String {
     format!(
         r#"<!DOCTYPE html><html><head><meta charset='utf-8'><title>Lite Settings</title>
@@ -1507,6 +1936,9 @@ button.sec{{background:#3d4048;}}
   <h3>Privacy &amp; General</h3>
   <label>Performance Mode (no animations) <input id='perf' type='checkbox' {} style='width:auto'></label>
   <label>Adblock Enabled <input id='adblock' type='checkbox' {} style='width:auto'></label>
+  <label>Download Connections (1–8) <input id='dl_conns' type='number' min='1' max='8' value='{}'></label>
+  <label>Max Concurrent Downloads (1–6) <input id='dl_conc' type='number' min='1' max='6' value='{}'></label>
+  <label>Download Speed Limit (KB/s, 0=none) <input id='dl_limit' type='number' min='0' value='{}'></label>
   <label>Search Engine <select id='engine'>
     <option value='duckduckgo'>DuckDuckGo</option>
     <option value='google'>Google</option>
@@ -1530,7 +1962,10 @@ function save() {{
     idle_suspend_secs: +document.getElementById('idle').value,
     adblock_enabled: document.getElementById('adblock').checked,
     search_engine: document.getElementById('engine').value,
-    performance_mode: document.getElementById('perf').checked
+    performance_mode: document.getElementById('perf').checked,
+    download_connections: +document.getElementById('dl_conns').value,
+    max_concurrent_downloads: +document.getElementById('dl_conc').value,
+    download_speed_limit_kbps: +document.getElementById('dl_limit').value
   }}));
   document.getElementById('msg').textContent = 'Saved!';
 }}
@@ -1547,6 +1982,9 @@ function reset() {{
         s.idle_suspend_secs,
         if s.performance_mode { "checked" } else { "" },
         if s.adblock_enabled { "checked" } else { "" },
+        s.download_connections,
+        s.max_concurrent_downloads,
+        s.download_speed_limit_kbps,
         s.search_engine
     )
 }

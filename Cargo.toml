@@ -14,9 +14,13 @@ env_logger = "0.11"
 webview2-com = "0.36"
 windows-core = "0.60"
 adblock = "0.13.7"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "fs", "io-util", "macros"] }
+sha2 = "0.10"
 windows = { version = "0.60", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_ProcessStatus",
@@ -24,6 +28,9 @@ windows = { version = "0.60", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["net", "macros"] }
 
 [profile.release]
 opt-level = 3

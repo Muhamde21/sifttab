@@ -76,6 +76,8 @@ pub struct MemoryReport {
     pub compressed_or_paged_mb: f64,
     pub renderer_count: usize,
     pub process_count: usize,
+    pub downloader_active: usize,
+    pub downloader_pws_mb: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,6 +104,7 @@ struct ProcMemSample {
 pub fn start_monitor(
     proxy: EventLoopProxy<UserEvent>,
     tab_count: Arc<AtomicUsize>,
+    dl_active_count: Arc<AtomicUsize>,
     csv_path: PathBuf,
 ) {
     if let Some(parent) = csv_path.parent() {
@@ -116,7 +119,7 @@ pub fn start_monitor(
         {
             let _ = writeln!(
                 file,
-                "timestamp_unix,tabs,main_pws_mb,browser_pws_mb,gpu_pws_mb,renderers_pws_mb,utility_pws_mb,total_private_ws_mb,total_private_bytes_mb,total_ws_mb,compressed_or_paged_mb"
+                "timestamp_unix,tabs,main_pws_mb,browser_pws_mb,gpu_pws_mb,renderers_pws_mb,utility_pws_mb,total_private_ws_mb,total_private_bytes_mb,total_ws_mb,compressed_or_paged_mb,dl_active,dl_pws_mb"
             );
         }
     }
@@ -126,7 +129,14 @@ pub fn start_monitor(
         .spawn(move || {
             let root_pid = std::process::id();
             loop {
-                let report = sample_process_tree(root_pid);
+                let mut report = sample_process_tree(root_pid);
+                let dl_active = dl_active_count.load(Ordering::Relaxed);
+                report.downloader_active = dl_active;
+                report.downloader_pws_mb = if dl_active > 0 {
+                    report.main_private_ws_mb
+                } else {
+                    0.0
+                };
                 let tabs = tab_count.load(Ordering::Relaxed);
                 append_csv(&csv_path, tabs, &report);
 
@@ -168,6 +178,8 @@ pub fn sample_process_tree(root_pid: u32) -> MemoryReport {
         compressed_or_paged_mb: 0.0,
         renderer_count: 0,
         process_count: 0,
+        downloader_active: 0,
+        downloader_pws_mb: 0.0,
     };
 
     if let Some(m) = query_process_memory(root_pid) {
@@ -398,7 +410,7 @@ fn append_csv(path: &PathBuf, tabs: usize, report: &MemoryReport) {
     if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
         let _ = writeln!(
             file,
-            "{ts},{tabs},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1}",
+            "{ts},{tabs},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{},{:.1}",
             report.main_private_ws_mb,
             report.browser_private_ws_mb,
             report.gpu_private_ws_mb,
@@ -407,7 +419,9 @@ fn append_csv(path: &PathBuf, tabs: usize, report: &MemoryReport) {
             report.total_private_ws_mb,
             report.total_private_mb,
             report.total_ws_mb,
-            report.compressed_or_paged_mb
+            report.compressed_or_paged_mb,
+            report.downloader_active,
+            report.downloader_pws_mb
         );
     }
 }

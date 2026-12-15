@@ -60,6 +60,18 @@
 
 ---
 
-## 4. Honest Limitations & Future Ideas
+## 4. Segmented Parallel Download Manager (`downloader/`)
+- **Architecture (`src/downloader/`):** Built from scratch across `mod.rs`, `segment.rs`, `state.rs`, and `worker.rs` using `reqwest` (`rustls-tls`), `tokio`, and `sha2`, with atomic `<file>.lite-part` resume state and positional 64 KB `seek_write` I/O into preallocated files (zero full-file RAM buffering).
+- **Interception & Security:** Intercepts `WebView2 DownloadStarting` with in-memory `CookieManager` cookies and clean fallback to WebView2 native downloads on failure/unsupported probes; restricts URLs and redirects (max 10 hops) to `http`/`https`, sanitizes Windows paths, writes `Zone.Identifier` (`Mark-of-the-Web`), checks free disk space upfront, and marks active source tabs `no_sleep`.
+- **Binary Size & RAM:** Release binary grew by `+2.96 MB` (`4,337,664` -> `7,440,384` bytes); 1-tab idle main-process `Private WS` is `9.6 MB` (`+0.3 MB` over `9.3 MB`). Under 3 concurrent `512 MB` downloads (`1.5 GB` total), downloader `Private WS` peaked at `9.2 MB` (`+7.9 MB` above `1.3 MB` baseline) and returned to `2.6 MB`.
+- **Real `758.0 MB` File Benchmark (`debian-13.8.0-amd64-netinst.iso`, 3-run avg per mode, all 12 files matched official `SHA-256`):**
+  - **WebView2 native:** `49.86s` — `15.35 MB/s` — Avg Total `Private WS`: `143.2 MB` (Main `9.8 MB`)
+  - **1 Connection:** `49.65s` — `15.34 MB/s` — Avg Total `Private WS`: `137.2 MB` (Main `11.7 MB`)
+  - **4 Connections:** `46.54s` — `16.31 MB/s` — Avg Total `Private WS`: `131.1 MB` (Main `14.3 MB`)
+  - **8 Connections:** `47.73s` — `15.88 MB/s` — Avg Total `Private WS`: `135.0 MB` (Main `17.6 MB`) — *No gain over 4 because 4 connections already saturate the link.*
+
+---
+
+## 5. Honest Limitations & Future Ideas
 - **Code Signing:** The release `.exe` is unsigned; public distribution will show a Windows SmartScreen prompt until signed with an Authenticode certificate.
-- **Unimplemented Optional Extras:** Download manager UI (`DownloadStarting`), `PermissionRequested` dialog, InPrivate mode, and optional Chromium extension import (`AddBrowserExtensionAsync`) can be added cleanly in future releases (`v0.2.0`).
+- **Unimplemented Optional Extras:** `PermissionRequested` dialog, InPrivate mode, and optional Chromium extension import (`AddBrowserExtensionAsync`) can be added cleanly in future releases (`v0.2.0`).

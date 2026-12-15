@@ -62,8 +62,17 @@ pub enum PageToRust {
         adblock_enabled: bool,
         search_engine: String,
         performance_mode: bool,
+        download_connections: usize,
+        max_concurrent_downloads: usize,
+        download_speed_limit_kbps: u64,
     },
     ResetSettings,
+    DownloadCommand {
+        action: String,
+        id: Option<u64>,
+        url: Option<String>,
+        sha256: Option<String>,
+    },
 }
 
 /// State sync payload sent from Rust to the top chrome UI WebView.
@@ -77,6 +86,7 @@ pub enum RustToUi {
         active_whitelisted: bool,
         active_bookmarked: bool,
         performance_mode: bool,
+        active_downloads: usize,
     },
     FocusAddressBar,
     MemoryUpdate {

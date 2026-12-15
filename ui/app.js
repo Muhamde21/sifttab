@@ -18,6 +18,8 @@
   const adblockText = document.getElementById("adblock-text");
   const ramBadge = document.getElementById("ram-badge");
   const heavyBadge = document.getElementById("heavy-badge");
+  const downloadsBtn = document.getElementById("downloads-btn");
+  const dlBadgeText = document.getElementById("dl-badge-text");
   const settingsBtn = document.getElementById("settings-btn");
   const themeBtn = document.getElementById("theme-btn");
 
@@ -182,6 +184,10 @@
       starBtn.classList.toggle("bookmarked", !!msg.active_bookmarked);
       starIconUse.setAttribute("href", msg.active_bookmarked ? "#i-star-fill" : "#i-star");
 
+      const actDl = msg.active_downloads || 0;
+      dlBadgeText.hidden = actDl === 0;
+      if (actDl > 0) dlBadgeText.textContent = String(actDl);
+
       const u = msg.active_url || "";
       const isHttp = u.startsWith("http://");
       secIcon.classList.toggle("warn", isHttp);
@@ -214,6 +220,7 @@
         "Compressed/Paged Delta: " + r.compressed_or_paged_mb + " MB\n" +
         "Main: " + r.main_private_ws_mb + " MB | Browser: " + r.browser_private_ws_mb + " MB\n" +
         "GPU: " + r.gpu_private_ws_mb + " MB | Renderers (" + r.renderer_count + "): " + r.renderers_private_ws_mb + " MB\n" +
+        "Downloader (active " + (r.downloader_active || 0) + "): " + (r.downloader_pws_mb || 0) + " MB\n" +
         "Utility/Crashpad: " + r.utility_private_ws_mb + " MB | Processes: " + r.process_count;
     } else if (msg.type === "set_theme" && msg.theme) {
       document.documentElement.dataset.theme = msg.theme;
@@ -226,6 +233,7 @@
   reloadBtn.addEventListener("click", () => send({ type: "reload" }));
   adblockBadge.addEventListener("click", () => send({ type: "toggle_whitelist" }));
   starBtn.addEventListener("click", () => send({ type: "toggle_bookmark" }));
+  downloadsBtn.addEventListener("click", () => send({ type: "new_tab", url: "lite://downloads" }));
   settingsBtn.addEventListener("click", () => send({ type: "new_tab", url: "lite://settings" }));
   addressInput.addEventListener("input", () => send({ type: "address_query", query: addressInput.value }));
   addressInput.addEventListener("blur", () => setTimeout(() => { suggestionsEl.hidden = true; }, 120));
@@ -277,6 +285,9 @@
     } else if (e.ctrlKey && e.key.toLowerCase() === "d") {
       e.preventDefault();
       send({ type: "toggle_bookmark" });
+    } else if (e.ctrlKey && e.key.toLowerCase() === "j") {
+      e.preventDefault();
+      send({ type: "new_tab", url: "lite://downloads" });
     } else if (e.ctrlKey && e.key.toLowerCase() === "f") {
       e.preventDefault();
       findBar.hidden = false;

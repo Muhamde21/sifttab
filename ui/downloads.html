@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Downloads — Lite</title>
+  <style>
+    /*__TOKENS__*/
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      padding: var(--sp-4);
+      max-width: 920px;
+      margin: 0 auto;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: var(--sp-4);
+      padding-bottom: var(--sp-3);
+      border-bottom: 1px solid var(--border);
+    }
+    h1 { font-size: 18px; font-weight: 600; }
+    .manual-bar {
+      display: flex;
+      gap: var(--sp-2);
+      margin-bottom: var(--sp-4);
+      flex-wrap: wrap;
+    }
+    input[type="text"] {
+      height: 34px;
+      padding: 0 var(--sp-3);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      background: var(--surface);
+      color: var(--fg);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      outline: none;
+    }
+    input[type="text"]:focus { border-color: var(--accent); }
+    #dl-url { flex: 2 1 320px; }
+    #dl-sha { flex: 1 1 200px; font-family: monospace; font-size: 12px; }
+    button {
+      height: 30px;
+      padding: 0 var(--sp-3);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--surface);
+      color: var(--fg);
+      font-family: var(--font-sans);
+      font-size: 12px;
+      cursor: pointer;
+    }
+    button:hover { background: var(--surface-hover); }
+    button.primary {
+      height: 34px;
+      background: var(--accent);
+      color: var(--accent-fg);
+      border-color: var(--accent);
+      font-weight: 600;
+    }
+    button.danger:hover { color: var(--danger); border-color: var(--danger); }
+    .list { display: flex; flex-direction: column; gap: var(--sp-3); }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: var(--sp-3);
+      display: flex;
+      flex-direction: column;
+      gap: var(--sp-2);
+    }
+    .row-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--sp-2);
+    }
+    .fname { font-weight: 600; font-size: 14px; word-break: break-all; }
+    .badge {
+      padding: 2px 8px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      font-size: 11px;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .badge.ok { color: var(--live); border-color: var(--live); }
+    .badge.err { color: var(--danger); border-color: var(--danger); }
+    .meta {
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      gap: var(--sp-3);
+      flex-wrap: wrap;
+      font-variant-numeric: tabular-nums;
+    }
+    .bar-wrap {
+      height: 6px;
+      border-radius: 3px;
+      background: var(--surface-input);
+      border: 1px solid var(--border);
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      background: var(--accent);
+      width: 0%;
+    }
+    .actions {
+      display: flex;
+      gap: var(--sp-2);
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .sha-inline {
+      display: flex;
+      gap: var(--sp-1);
+      align-items: center;
+      margin-left: auto;
+    }
+    .sha-inline input { height: 28px; width: 170px; font-size: 11px; font-family: monospace; }
+    .empty {
+      color: var(--muted);
+      text-align: center;
+      padding: 40px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      background: var(--surface);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Downloads</h1>
+    <span class="meta" id="summary"></span>
+  </header>
+  <form class="manual-bar" id="manual-form">
+    <input type="text" id="dl-url" placeholder="https://example.com/file.iso" required />
+    <input type="text" id="dl-sha" placeholder="Optional SHA-256 (hex)" />
+    <button type="submit" class="primary">Download</button>
+  </form>
+  <div class="list" id="dl-list"></div>
+  <script>
+    const listEl = document.getElementById("dl-list");
+    const summaryEl = document.getElementById("summary");
+    const cards = new Map();
+
+    function send(action, payload) {
+      window.ipc.postMessage(JSON.stringify(Object.assign({ type: "download_command", action }, payload || {})));
+    }
+
+    document.getElementById("manual-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const url = document.getElementById("dl-url").value.trim();
+      const sha = document.getElementById("dl-sha").value.trim();
+      if (!url) return;
+      send("start", { url, sha256: sha || null });
+      document.getElementById("dl-url").value = "";
+      document.getElementById("dl-sha").value = "";
+    });
+
+    function fmtBytes(b) {
+      if (b == null) return "?";
+      if (b < 1024) return b + " B";
+      if (b < 1048576) return (b / 1024).toFixed(1) + " KB";
+      if (b < 1073741824) return (b / 1048576).toFixed(1) + " MB";
+      return (b / 1073741824).toFixed(2) + " GB";
+    }
+
+    function fmtEta(sec) {
+      if (sec == null) return "--";
+      if (sec < 60) return sec + "s";
+      const m = Math.floor(sec / 60), s = sec % 60;
+      return m + "m " + s + "s";
+    }
+
+    function createCard(item) {
+      const card = document.createElement("div");
+      card.className = "card";
+      card.innerHTML = `
+        <div class="row-top">
+          <span class="fname"></span>
+          <span class="badge status-badge"></span>
+        </div>
+        <div class="meta url-line"></div>
+        <div class="bar-wrap"><div class="bar-fill"></div></div>
+        <div class="meta stats-line"></div>
+        <div class="meta notice-line" style="color:var(--warn)" hidden></div>
+        <div class="meta err-line" style="color:var(--danger)" hidden></div>
+        <div class="actions">
+          <button class="btn-pause">Pause</button>
+          <button class="btn-resume">Resume</button>
+          <button class="btn-cancel danger">Cancel</button>
+          <button class="btn-open">Open File</button>
+          <button class="btn-folder">Open Folder</button>
+          <div class="sha-inline">
+            <input type="text" class="sha-in" placeholder="SHA-256 verify..." />
+            <button class="btn-verify">Verify</button>
+            <span class="badge sha-badge" hidden></span>
+          </div>
+        </div>`;
+
+      card.querySelector(".btn-pause").onclick = () => send("pause", { id: item.id });
+      card.querySelector(".btn-resume").onclick = () => send("resume", { id: item.id });
+      card.querySelector(".btn-cancel").onclick = () => send("cancel", { id: item.id });
+      card.querySelector(".btn-open").onclick = () => send("open_file", { id: item.id });
+      card.querySelector(".btn-folder").onclick = () => send("open_folder", { id: item.id });
+      card.querySelector(".btn-verify").onclick = () => {
+        const val = card.querySelector(".sha-in").value.trim();
+        if (val) send("verify_sha256", { id: item.id, sha256: val });
+      };
+      return card;
+    }
+
+    function updateCard(card, item) {
+      card.querySelector(".fname").textContent = item.file_name;
+      const sb = card.querySelector(".status-badge");
+      sb.textContent = item.status.toUpperCase() + (item.segments_count > 1 ? " (" + item.segments_count + " parts)" : "");
+      sb.className = "badge status-badge" + (item.status === "completed" ? " ok" : item.status === "failed" ? " err" : "");
+
+      card.querySelector(".url-line").textContent = item.display_url;
+      const pct = item.total_bytes ? Math.min(100, (item.downloaded_bytes * 100) / item.total_bytes) : (item.status === "completed" ? 100 : 0);
+      card.querySelector(".bar-fill").style.width = pct.toFixed(1) + "%";
+
+      const stats = [
+        pct.toFixed(1) + "%",
+        fmtBytes(item.downloaded_bytes) + " / " + fmtBytes(item.total_bytes),
+        fmtBytes(item.speed_bps) + "/s",
+        "ETA: " + fmtEta(item.eta_secs)
+      ].join("  ·  ");
+      card.querySelector(".stats-line").textContent = stats;
+
+      const noteEl = card.querySelector(".notice-line");
+      noteEl.hidden = !item.notice;
+      if (item.notice) noteEl.textContent = item.notice;
+
+      const errEl = card.querySelector(".err-line");
+      errEl.hidden = !item.error_message;
+      if (item.error_message) errEl.textContent = item.error_message;
+
+      const active = item.status === "downloading" || item.status === "probing" || item.status === "queued";
+      const pausedOrFailed = item.status === "paused" || item.status === "failed";
+      const done = item.status === "completed";
+
+      card.querySelector(".btn-pause").hidden = !active;
+      card.querySelector(".btn-resume").hidden = !pausedOrFailed;
+      card.querySelector(".btn-cancel").hidden = done;
+      card.querySelector(".btn-open").hidden = !done;
+
+      const shaBadge = card.querySelector(".sha-badge");
+      if (item.sha256_status) {
+        shaBadge.hidden = false;
+        shaBadge.textContent = "SHA-256: " + item.sha256_status;
+        shaBadge.className = "badge sha-badge" + (item.sha256_status === "Verified" ? " ok" : item.sha256_status === "Mismatch" ? " err" : "");
+      } else {
+        shaBadge.hidden = true;
+      }
+    }
+
+    window.__onDownloadsUpdate = function (items) {
+      if (!Array.isArray(items) || items.length === 0) {
+        cards.clear();
+        listEl.innerHTML = '<div class="empty">No downloads yet.</div>';
+        summaryEl.textContent = "0 items";
+        return;
+      }
+      if (listEl.querySelector(".empty")) listEl.innerHTML = "";
+      summaryEl.textContent = items.length + " item(s)";
+
+      const ids = new Set(items.map(i => i.id));
+      for (const [id, el] of cards.entries()) {
+        if (!ids.has(id)) { el.remove(); cards.delete(id); }
+      }
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        let card = cards.get(it.id);
+        if (!card) {
+          card = createCard(it);
+          cards.set(it.id, card);
+        }
+        updateCard(card, it);
+        const cur = listEl.children[i];
+        if (cur !== card) listEl.insertBefore(card, cur || null);
+      }
+    };
+
+    send("refresh");
+  </script>
+</body>
+</html>

@@ -2,6 +2,7 @@
 
 mod adblock;
 mod app;
+mod downloader;
 mod ipc;
 mod memory_monitor;
 mod session;
@@ -124,6 +125,52 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 UserEvent::AdblockListsUpdated => {
                     app.adblocker.reload_from_disk();
+                }
+                UserEvent::DownloadRequested {
+                    tab_id,
+                    deferral_id,
+                    url,
+                    suggested_name,
+                    mime_type,
+                    referrer,
+                    cookies,
+                } => {
+                    app.handle_download_requested(
+                        tab_id,
+                        deferral_id,
+                        url,
+                        suggested_name,
+                        mime_type,
+                        referrer,
+                        cookies,
+                    );
+                }
+                UserEvent::DownloadProbeFinished {
+                    tab_id,
+                    deferral_id,
+                    url,
+                    suggested_name,
+                    mime_type,
+                    referrer,
+                    cookies,
+                    probe_result,
+                } => {
+                    app.handle_download_probe_finished(
+                        tab_id,
+                        deferral_id,
+                        url,
+                        suggested_name,
+                        mime_type,
+                        referrer,
+                        cookies,
+                        probe_result,
+                    );
+                }
+                UserEvent::DownloadsUpdated => {
+                    app.handle_downloads_updated();
+                }
+                UserEvent::BenchNativeDone { ok } => {
+                    app.handle_bench_native_done(ok);
                 }
             },
             _ => {}

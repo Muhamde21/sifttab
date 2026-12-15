@@ -1,19 +1,28 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use tao::event_loop::EventLoopProxy;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    ICoreWebView2, ICoreWebView2Controller2, ICoreWebView2Profile3, ICoreWebView2Settings4,
-    ICoreWebView2_13, ICoreWebView2_19, ICoreWebView2_2, ICoreWebView2_3, ICoreWebView2_8,
-    COREWEBVIEW2_COLOR, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
-    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL, COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BALANCED,
-    COREWEBVIEW2_WEB_RESOURCE_CONTEXT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
-    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE,
-    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET,
+    ICoreWebView2, ICoreWebView2Controller2, ICoreWebView2Deferral,
+    ICoreWebView2DownloadStartingEventArgs, ICoreWebView2Profile3, ICoreWebView2Settings4,
+    ICoreWebView2_13, ICoreWebView2_19, ICoreWebView2_2, ICoreWebView2_3, ICoreWebView2_4,
+    ICoreWebView2_8, COREWEBVIEW2_COLOR, COREWEBVIEW2_DOWNLOAD_STATE,
+    COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED, COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED,
+    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BALANCED, COREWEBVIEW2_WEB_RESOURCE_CONTEXT,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET,
     COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST,
 };
 use webview2_com::{
-    take_pwstr, IsDocumentPlayingAudioChangedEventHandler, NavigationStartingEventHandler,
-    TrySuspendCompletedHandler, WebResourceRequestedEventHandler,
+    take_pwstr, DownloadStartingEventHandler, GetCookiesCompletedHandler,
+    IsDocumentPlayingAudioChangedEventHandler, NavigationStartingEventHandler,
+    StateChangedEventHandler, TrySuspendCompletedHandler, WebResourceRequestedEventHandler,
 };
-use windows_core::{w, Interface, PWSTR};
+use windows_core::{w, Interface, HSTRING, PWSTR};
 use wry::{WebView, WebViewExtWindows};
 
 use crate::adblock::Adblocker;
@@ -307,6 +316,251 @@ pub fn browser_version(view: &WebView) -> Option<String> {
     let mut ptr = PWSTR::null();
     unsafe { env.BrowserVersionString(&mut ptr).ok()? };
     Some(take_pwstr(ptr))
+}
+
+static NEXT_DEFERRAL_ID: AtomicU64 = AtomicU64::new(1);
+
+thread_local! {
+    static PENDING_DEFERRALS: RefCell<HashMap<u64, (ICoreWebView2DownloadStartingEventArgs, ICoreWebView2Deferral)>> =
+        RefCell::new(HashMap::new());
+}
+
+/// Completes a deferred WebView2 `DownloadStarting` event on the UI thread.
+/// When `cancel` is `true`, cancels WebView2's built-in download & suppresses its UI
+/// so Lite's segmented downloader takes over. When `cancel` is `false`, WebView2
+/// runs its native download natively as full fallback.
+pub fn complete_download_deferral(deferral_id: u64, cancel: bool) {
+    let entry = PENDING_DEFERRALS.with(|m| m.borrow_mut().remove(&deferral_id));
+    let Some((args, deferral)) = entry else {
+        return;
+    };
+    unsafe {
+        if cancel {
+            let _ = args.SetCancel(true);
+            let _ = args.SetHandled(true);
+        } else {
+            let _ = args.SetCancel(false);
+        }
+        let _ = deferral.Complete();
+    }
+}
+
+/// Intercepts `ICoreWebView2_4::DownloadStarting`, reads URL, suggested filename,
+/// MIME type, referrer, and in-memory cookies via `CookieManager`, and defers
+/// decision to Rust's segmented downloader (with clean fallback to WebView2).
+pub fn attach_download_interceptor(view: &WebView, tab_id: u32, proxy: EventLoopProxy<UserEvent>) {
+    let Some(core) = core_webview2(view) else {
+        return;
+    };
+    let Ok(wv4) = core.cast::<ICoreWebView2_4>() else {
+        return;
+    };
+
+    let handler = DownloadStartingEventHandler::create(Box::new(move |sender, args| {
+        let (Some(core), Some(args)) = (sender.as_ref(), args.as_ref()) else {
+            return Ok(());
+        };
+        let Ok(op) = (unsafe { args.DownloadOperation() }) else {
+            return Ok(());
+        };
+
+        let mut uri_ptr = PWSTR::null();
+        let url = if unsafe { op.Uri(&mut uri_ptr) }.is_ok() {
+            take_pwstr(uri_ptr)
+        } else {
+            String::new()
+        };
+
+        // Non-http(s) URLs (e.g. blob:, data:) fall back immediately to native WebView2
+        if !url.starts_with("http://") && !url.starts_with("https://") {
+            return Ok(());
+        }
+
+        let mut path_ptr = PWSTR::null();
+        let suggested_name = if unsafe { args.ResultFilePath(&mut path_ptr) }.is_ok() {
+            let full = take_pwstr(path_ptr);
+            Path::new(&full)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .map(|s| s.to_string())
+                .filter(|s| !s.is_empty())
+        } else {
+            None
+        };
+
+        let mut mime_ptr = PWSTR::null();
+        let mime_type = if unsafe { op.MimeType(&mut mime_ptr) }.is_ok() {
+            take_pwstr(mime_ptr)
+        } else {
+            String::from("application/octet-stream")
+        };
+
+        let mut src_ptr = PWSTR::null();
+        let referrer = if unsafe { core.Source(&mut src_ptr) }.is_ok() {
+            let s = take_pwstr(src_ptr);
+            if s.starts_with("http://") || s.starts_with("https://") {
+                Some(s)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        let Ok(deferral) = (unsafe { args.GetDeferral() }) else {
+            return Ok(());
+        };
+
+        let deferral_id = NEXT_DEFERRAL_ID.fetch_add(1, Ordering::Relaxed);
+        PENDING_DEFERRALS.with(|m| {
+            m.borrow_mut().insert(deferral_id, (args.clone(), deferral));
+        });
+
+        let cookie_mgr_opt = core
+            .cast::<ICoreWebView2_2>()
+            .ok()
+            .and_then(|wv2| unsafe { wv2.CookieManager().ok() });
+
+        if let Some(cookie_mgr) = cookie_mgr_opt {
+            let url_h = HSTRING::from(&url);
+            let url_c = url.clone();
+            let mime_c = mime_type.clone();
+            let sug_c = suggested_name.clone();
+            let ref_c = referrer.clone();
+            let proxy_c = proxy.clone();
+
+            let cookie_handler = GetCookiesCompletedHandler::create(Box::new(move |hr, list| {
+                let mut pairs = Vec::new();
+                if hr.is_ok() {
+                    if let Some(list) = list.as_ref() {
+                        let mut count = 0u32;
+                        if unsafe { list.Count(&mut count) }.is_ok() {
+                            for idx in 0..count {
+                                if let Ok(c) = unsafe { list.GetValueAtIndex(idx) } {
+                                    let mut n_ptr = PWSTR::null();
+                                    let mut v_ptr = PWSTR::null();
+                                    if unsafe { c.Name(&mut n_ptr) }.is_ok()
+                                        && unsafe { c.Value(&mut v_ptr) }.is_ok()
+                                    {
+                                        let n = take_pwstr(n_ptr);
+                                        let v = take_pwstr(v_ptr);
+                                        if !n.is_empty() {
+                                            pairs.push(format!("{n}={v}"));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                let cookies = if pairs.is_empty() {
+                    None
+                } else {
+                    Some(pairs.join("; "))
+                };
+                if proxy_c
+                    .send_event(UserEvent::DownloadRequested {
+                        tab_id,
+                        deferral_id,
+                        url: url_c.clone(),
+                        suggested_name: sug_c.clone(),
+                        mime_type: mime_c.clone(),
+                        referrer: ref_c.clone(),
+                        cookies,
+                    })
+                    .is_err()
+                {
+                    complete_download_deferral(deferral_id, false);
+                }
+                Ok(())
+            }));
+
+            if unsafe { cookie_mgr.GetCookies(&url_h, &cookie_handler) }.is_err() {
+                let _ = proxy.send_event(UserEvent::DownloadRequested {
+                    tab_id,
+                    deferral_id,
+                    url,
+                    suggested_name,
+                    mime_type,
+                    referrer,
+                    cookies: None,
+                });
+            }
+        } else {
+            let _ = proxy.send_event(UserEvent::DownloadRequested {
+                tab_id,
+                deferral_id,
+                url,
+                suggested_name,
+                mime_type,
+                referrer,
+                cookies: None,
+            });
+        }
+
+        Ok(())
+    }));
+
+    let mut token = 0i64;
+    unsafe {
+        let _ = wv4.add_DownloadStarting(&handler, &mut token);
+    }
+}
+
+/// Benchmark-only hook allowing native WebView2 download to save directly to `target_file`
+/// and report completion via `UserEvent::BenchNativeDone`.
+pub fn attach_native_download_bench(
+    view: &WebView,
+    target_file: PathBuf,
+    proxy: EventLoopProxy<UserEvent>,
+) {
+    let Some(core) = core_webview2(view) else {
+        return;
+    };
+    let Ok(wv4) = core.cast::<ICoreWebView2_4>() else {
+        return;
+    };
+
+    let handler = DownloadStartingEventHandler::create(Box::new(move |_sender, args| {
+        let Some(args) = args.as_ref() else {
+            return Ok(());
+        };
+        let Ok(op) = (unsafe { args.DownloadOperation() }) else {
+            return Ok(());
+        };
+        if let Some(parent) = target_file.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let target_h = HSTRING::from(target_file.to_string_lossy().as_ref());
+        unsafe {
+            let _ = args.SetResultFilePath(&target_h);
+            let _ = args.SetHandled(true);
+            let _ = args.SetCancel(false);
+        }
+
+        let op_c = op.clone();
+        let proxy_c = proxy.clone();
+        let state_handler = StateChangedEventHandler::create(Box::new(move |_s, _a| {
+            let mut st = COREWEBVIEW2_DOWNLOAD_STATE(0);
+            if unsafe { op_c.State(&mut st) }.is_ok() {
+                if st == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {
+                    let _ = proxy_c.send_event(UserEvent::BenchNativeDone { ok: true });
+                } else if st == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED {
+                    let _ = proxy_c.send_event(UserEvent::BenchNativeDone { ok: false });
+                }
+            }
+            Ok(())
+        }));
+        let mut st_tok = 0i64;
+        unsafe {
+            let _ = op.add_StateChanged(&state_handler, &mut st_tok);
+        }
+        Ok(())
+    }));
+    let mut token = 0i64;
+    unsafe {
+        let _ = wv4.add_DownloadStarting(&handler, &mut token);
+    }
 }
 
 /// Blocks navigation to unsafe schemes (`file:`, `vbscript:`, `ms-msdt:`, etc.) inside web pages.
