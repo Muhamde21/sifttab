@@ -243,6 +243,30 @@ html, body {
   flex-shrink: 0;
 }
 
+.adblock-badge {
+  padding: 4px 8px;
+  border: none;
+  border-radius: 10px;
+  background: var(--bg-input);
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.adblock-badge:hover {
+  background: var(--bg-tab-hover);
+  color: var(--text-primary);
+}
+
+.adblock-badge.whitelisted {
+  text-decoration: line-through;
+  opacity: 0.7;
+}
+
 .tab-state-dot {
   width: 6px;
   height: 6px;

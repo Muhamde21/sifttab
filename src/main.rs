@@ -1,3 +1,4 @@
+mod adblock;
 mod app;
 mod ipc;
 mod memory_monitor;
@@ -66,6 +67,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 UserEvent::SnapshotCaptured { tab_id, ok } => {
                     app.handle_snapshot_captured(tab_id, ok);
+                }
+                UserEvent::AdBlocked { tab_id } => {
+                    app.handle_ad_blocked(tab_id);
+                }
+                UserEvent::AdblockListsUpdated => {
+                    app.adblocker.reload_from_disk();
                 }
             },
             _ => {}

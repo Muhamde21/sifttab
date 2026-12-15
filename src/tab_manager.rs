@@ -14,6 +14,7 @@ pub struct TabInfo {
     pub active: bool,
     pub state: String,
     pub no_sleep: bool,
+    pub blocked_count: u32,
 }
 
 /// Manages open tabs, active/previous selection, and recently closed URLs (for Ctrl+Shift+T).
@@ -205,6 +206,7 @@ impl TabManager {
                     TabState::Sleeping => String::from("sleeping"),
                 },
                 no_sleep: t.no_sleep,
+                blocked_count: t.blocked_count,
             })
             .collect()
     }

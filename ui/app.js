@@ -6,6 +6,7 @@
   const reloadBtn = document.getElementById("reload-btn");
   const addressForm = document.getElementById("address-form");
   const addressInput = document.getElementById("address-input");
+  const adblockBadge = document.getElementById("adblock-badge");
   const ramBadge = document.getElementById("ram-badge");
   const heavyBadge = document.getElementById("heavy-badge");
   const themeBtn = document.getElementById("theme-btn");
@@ -93,6 +94,9 @@
       if (document.activeElement !== addressInput) {
         addressInput.value = msg.active_url || "";
       }
+      const blocked = msg.active_blocked || 0;
+      adblockBadge.textContent = msg.active_whitelisted ? "Adblock: Off" : ("Blocked: " + blocked);
+      adblockBadge.classList.toggle("whitelisted", !!msg.active_whitelisted);
     } else if (msg.type === "focus_address_bar") {
       addressInput.focus();
       addressInput.select();
@@ -114,6 +118,7 @@
   backBtn.addEventListener("click", () => send({ type: "back" }));
   forwardBtn.addEventListener("click", () => send({ type: "forward" }));
   reloadBtn.addEventListener("click", () => send({ type: "reload" }));
+  adblockBadge.addEventListener("click", () => send({ type: "toggle_whitelist" }));
 
   themeBtn.addEventListener("click", () => {
     const cur = document.documentElement.dataset.theme;

@@ -28,6 +28,7 @@ pub struct Tab {
     pub waking: bool,
     pub prewaking: bool,
     pub sleeping_pending: bool,
+    pub blocked_count: u32,
     pub view: Option<WebView>,
 }
 
@@ -48,6 +49,7 @@ impl Tab {
             waking: false,
             prewaking: false,
             sleeping_pending: false,
+            blocked_count: 0,
             view,
         }
     }

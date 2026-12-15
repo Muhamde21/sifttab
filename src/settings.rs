@@ -15,6 +15,8 @@ pub struct Settings {
     pub max_suspended: usize,
     pub idle_suspend_secs: u64,
     pub policy_tick_secs: u64,
+    pub adblock_enabled: bool,
+    pub adblock_whitelist: Vec<String>,
 }
 
 impl Default for Settings {
@@ -29,11 +31,22 @@ impl Default for Settings {
             max_suspended: 5,
             idle_suspend_secs: 120,
             policy_tick_secs: 2,
+            adblock_enabled: true,
+            adblock_whitelist: Vec::new(),
         }
     }
 }
 
 impl Settings {
+    pub fn save(&self, path: &Path) {
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Ok(json) = serde_json::to_string_pretty(self) {
+            let _ = fs::write(path, json);
+        }
+    }
+
     pub fn load_or_create(path: &Path) -> Self {
         if let Ok(raw) = fs::read_to_string(path) {
             if let Ok(parsed) = serde_json::from_str::<Settings>(&raw) {

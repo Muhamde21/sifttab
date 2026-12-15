@@ -22,6 +22,7 @@ pub enum UiToRust {
     PrevTab,
     PrewakeHover { id: u32 },
     ClearCache,
+    ToggleWhitelist,
 }
 
 /// Messages sent from content pages (initialization script) to Rust.
@@ -57,6 +58,8 @@ pub enum RustToUi {
     SyncState {
         tabs: Vec<TabInfo>,
         active_url: String,
+        active_blocked: u32,
+        active_whitelisted: bool,
     },
     FocusAddressBar,
     MemoryUpdate {

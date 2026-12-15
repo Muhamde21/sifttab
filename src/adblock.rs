@@ -1,0 +1,244 @@
+use std::cell::RefCell;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::rc::Rc;
+use std::time::{Duration, SystemTime};
+
+use adblock::request::Request;
+use adblock::Engine;
+use tao::event_loop::EventLoopProxy;
+
+use crate::app::UserEvent;
+
+const EASYLIST_URL: &str = "https://easylist.to/easylist/easylist.txt";
+const EASYPRIVACY_URL: &str = "https://easylist.to/easylist/easyprivacy.txt";
+const REFRESH_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
+
+const FALLBACK_RULES: &str = "\
+||doubleclick.net^
+||googlesyndication.com^
+||googleadservices.com^
+||google-analytics.com^
+||googletagmanager.com^
+||facebook.net^
+||ads.yahoo.com^
+||adnxs.com^
+||taboola.com^
+||outbrain.com^
+";
+
+#[derive(Clone)]
+pub struct Adblocker {
+    pub adblock_dir: PathBuf,
+    pub engine: Rc<RefCell<Engine>>,
+    pub whitelist: Rc<RefCell<Vec<String>>>,
+    pub enabled: Rc<RefCell<bool>>,
+}
+
+impl Adblocker {
+    pub fn init(
+        adblock_dir: PathBuf,
+        initial_whitelist: Vec<String>,
+        enabled: bool,
+        proxy: Option<EventLoopProxy<UserEvent>>,
+    ) -> Self {
+        let _ = fs::create_dir_all(&adblock_dir);
+        let engine_dat = adblock_dir.join("engine.dat");
+
+        let engine = load_serialized_engine(&engine_dat)
+            .or_else(|| build_engine_from_cached_lists(&adblock_dir, &engine_dat))
+            .unwrap_or_else(|| Engine::new_with_list_text(FALLBACK_RULES));
+
+        if let Some(proxy) = proxy {
+            let dir_clone = adblock_dir.clone();
+            std::thread::Builder::new()
+                .name(String::from("adblock-updater"))
+                .spawn(move || {
+                    let easylist = dir_clone.join("easylist.txt");
+                    let easyprivacy = dir_clone.join("easyprivacy.txt");
+                    if !is_stale(&easylist) && !is_stale(&easyprivacy) {
+                        return;
+                    }
+                    let ok1 = download_https(EASYLIST_URL, &easylist);
+                    let ok2 = download_https(EASYPRIVACY_URL, &easyprivacy);
+                    if ok1 || ok2 {
+                        let _ = proxy.send_event(UserEvent::AdblockListsUpdated);
+                    }
+                })
+                .ok();
+        }
+
+        Self {
+            adblock_dir,
+            engine: Rc::new(RefCell::new(engine)),
+            whitelist: Rc::new(RefCell::new(initial_whitelist)),
+            enabled: Rc::new(RefCell::new(enabled)),
+        }
+    }
+
+    pub fn reload_from_disk(&self) {
+        let engine_dat = self.adblock_dir.join("engine.dat");
+        if let Some(new_engine) = build_engine_from_cached_lists(&self.adblock_dir, &engine_dat) {
+            *self.engine.borrow_mut() = new_engine;
+            log::info!("Adblock engine reloaded from updated EasyList/EasyPrivacy");
+        }
+    }
+
+    pub fn should_block(&self, url: &str, source_url: &str, request_type: &str) -> bool {
+        if !*self.enabled.borrow() {
+            return false;
+        }
+        if url.starts_with("lite://") || url.starts_with("data:") || url.starts_with("about:") {
+            return false;
+        }
+        if let Some(host) = extract_host(source_url) {
+            if self
+                .whitelist
+                .borrow()
+                .iter()
+                .any(|w| w.eq_ignore_ascii_case(&host))
+            {
+                return false;
+            }
+        }
+        let Ok(req) = Request::new(url, source_url, request_type, "GET") else {
+            return false;
+        };
+        let res = self.engine.borrow().check_network_request(&req);
+        res.filter.is_some()
+    }
+
+    pub fn set_whitelist(&self, list: Vec<String>) {
+        *self.whitelist.borrow_mut() = list;
+    }
+}
+
+pub fn extract_host(url: &str) -> Option<String> {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))?;
+    let host_port = rest.split('/').next()?;
+    let host = host_port.split(':').next()?.trim();
+    if host.is_empty() {
+        None
+    } else {
+        Some(host.to_ascii_lowercase())
+    }
+}
+
+fn load_serialized_engine(path: &Path) -> Option<Engine> {
+    let bytes = fs::read(path).ok()?;
+    let mut engine = Engine::default();
+    if engine.deserialize(&bytes).is_ok() {
+        log::info!(
+            "Loaded serialized adblock engine ({} KB)",
+            bytes.len() / 1024
+        );
+        Some(engine)
+    } else {
+        None
+    }
+}
+
+fn build_engine_from_cached_lists(dir: &Path, engine_dat: &Path) -> Option<Engine> {
+    let mut combined = String::from(FALLBACK_RULES);
+    let mut loaded_any = false;
+    for name in ["easylist.txt", "easyprivacy.txt"] {
+        let p = dir.join(name);
+        if let Ok(content) = fs::read_to_string(&p) {
+            if !content.is_empty() {
+                combined.push('\n');
+                combined.push_str(&content);
+                loaded_any = true;
+            }
+        }
+    }
+    if !loaded_any {
+        return None;
+    }
+    let engine = Engine::new_with_list_text(combined);
+    let bytes = engine.serialize();
+    let _ = fs::write(engine_dat, bytes);
+    Some(engine)
+}
+
+fn is_stale(path: &Path) -> bool {
+    let Ok(meta) = fs::metadata(path) else {
+        return true;
+    };
+    let Ok(modified) = meta.modified() else {
+        return true;
+    };
+    SystemTime::now()
+        .duration_since(modified)
+        .map(|age| age > REFRESH_AGE)
+        .unwrap_or(true)
+}
+
+fn download_https(url: &str, dest: &Path) -> bool {
+    if !url.starts_with("https://") {
+        return false;
+    }
+    let tmp = dest.with_extension("txt.tmp");
+    let status = Command::new("curl.exe")
+        .args(["-fsSL", "--max-time", "20", "-o"])
+        .arg(&tmp)
+        .arg(url)
+        .status();
+    if matches!(status, Ok(s) if s.success()) {
+        if dest.exists() {
+            let _ = fs::remove_file(dest);
+        }
+        return fs::rename(&tmp, dest).is_ok();
+    }
+    let _ = fs::remove_file(&tmp);
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blocks_ads_and_respects_whitelist() {
+        let dir = std::env::temp_dir().join("lite_adblock_test");
+        let _ = fs::remove_dir_all(&dir);
+        let blocker = Adblocker::init(dir.clone(), vec![], true, None);
+
+        assert!(blocker.should_block(
+            "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
+            "https://example.com/news",
+            "script"
+        ));
+        assert!(!blocker.should_block(
+            "https://example.com/app.js",
+            "https://example.com/news",
+            "script"
+        ));
+
+        blocker.set_whitelist(vec![String::from("example.com")]);
+        assert!(!blocker.should_block(
+            "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
+            "https://example.com/news",
+            "script"
+        ));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn engine_serialize_deserialize_roundtrip() {
+        let eng = Engine::new_with_list_text(FALLBACK_RULES);
+        let bytes = eng.serialize();
+        let mut restored = Engine::default();
+        assert!(restored.deserialize(&bytes).is_ok());
+        let req = Request::new(
+            "https://doubleclick.net/pixel.gif",
+            "https://example.com/",
+            "image",
+            "GET",
+        )
+        .expect("valid request");
+        assert!(restored.check_network_request(&req).filter.is_some());
+    }
+}

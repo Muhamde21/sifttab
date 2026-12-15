@@ -1,12 +1,20 @@
 use tao::event_loop::EventLoopProxy;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    ICoreWebView2, ICoreWebView2_19, ICoreWebView2_3, ICoreWebView2_8,
+    ICoreWebView2, ICoreWebView2_19, ICoreWebView2_2, ICoreWebView2_3, ICoreWebView2_8,
     COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST,
 };
-use webview2_com::{IsDocumentPlayingAudioChangedEventHandler, TrySuspendCompletedHandler};
-use windows_core::Interface;
+use webview2_com::{
+    take_pwstr, IsDocumentPlayingAudioChangedEventHandler, TrySuspendCompletedHandler,
+    WebResourceRequestedEventHandler,
+};
+use windows_core::{w, Interface, PWSTR};
 use wry::{WebView, WebViewExtWindows};
 
+use crate::adblock::Adblocker;
 use crate::app::UserEvent;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,5 +130,78 @@ pub fn attach_audio_listener(view: &WebView, tab_id: u32, proxy: EventLoopProxy<
     let mut token = 0i64;
     unsafe {
         let _ = wv8.add_IsDocumentPlayingAudioChanged(&handler, &mut token);
+    }
+}
+
+/// Attaches a `WebResourceRequested` filter to block ads/trackers via `Adblocker`.
+pub fn attach_adblock_filter(
+    view: &WebView,
+    tab_id: u32,
+    adblocker: Adblocker,
+    proxy: EventLoopProxy<UserEvent>,
+) {
+    let Some(core) = core_webview2(view) else {
+        return;
+    };
+
+    unsafe {
+        if let Err(err) =
+            core.AddWebResourceRequestedFilter(w!("*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)
+        {
+            log::warn!("AddWebResourceRequestedFilter failed: {err}");
+            return;
+        }
+    }
+
+    let handler = WebResourceRequestedEventHandler::create(Box::new(move |sender, args| {
+        let (Some(core), Some(args)) = (sender.as_ref(), args.as_ref()) else {
+            return Ok(());
+        };
+        let Ok(req) = (unsafe { args.Request() }) else {
+            return Ok(());
+        };
+
+        let mut uri_ptr = PWSTR::null();
+        if unsafe { req.Uri(&mut uri_ptr) }.is_err() {
+            return Ok(());
+        }
+        let url = take_pwstr(uri_ptr);
+
+        let mut src_ptr = PWSTR::null();
+        let source_url = if unsafe { core.Source(&mut src_ptr) }.is_ok() {
+            take_pwstr(src_ptr)
+        } else {
+            String::new()
+        };
+
+        let mut ctx = COREWEBVIEW2_WEB_RESOURCE_CONTEXT(0);
+        let _ = unsafe { args.ResourceContext(&mut ctx) };
+        let req_type = match ctx {
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT => "script",
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE => "image",
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET => "stylesheet",
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST => "xmlhttprequest",
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT => "document",
+            _ => "other",
+        };
+
+        if adblocker.should_block(&url, &source_url, req_type) {
+            if let Ok(wv2) = core.cast::<ICoreWebView2_2>() {
+                if let Ok(env) = unsafe { wv2.Environment() } {
+                    if let Ok(resp) =
+                        unsafe { env.CreateWebResourceResponse(None, 403, w!("Blocked"), w!("")) }
+                    {
+                        let _ = unsafe { args.SetResponse(&resp) };
+                        let _ = proxy.send_event(UserEvent::AdBlocked { tab_id });
+                    }
+                }
+            }
+        }
+        Ok(())
+    }));
+
+    let mut token = 0i64;
+    unsafe {
+        let _ = core.add_WebResourceRequested(&handler, &mut token);
     }
 }

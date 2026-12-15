@@ -12,6 +12,7 @@ use wry::{
     Rect, WebContext, WebView, WebViewBuilder,
 };
 
+use crate::adblock::{self, Adblocker};
 use crate::ipc::{normalize_address_input, PageToRust, RustToUi, UiToRust};
 use crate::memory_monitor::{self, MemoryReport};
 use crate::session::{self, SavedSession, SavedTab, SESSION_VERSION};
@@ -33,6 +34,8 @@ pub enum UserEvent {
     SuspendResult { tab_id: u32, ok: bool },
     AudioStateChanged { tab_id: u32, playing: bool },
     SnapshotCaptured { tab_id: u32, ok: bool },
+    AdBlocked { tab_id: u32 },
+    AdblockListsUpdated,
 }
 
 pub struct App {
@@ -49,6 +52,8 @@ pub struct App {
     pub session_dirty: bool,
     pub last_session_save: Instant,
     pub settings: Settings,
+    pub settings_path: PathBuf,
+    pub adblocker: Adblocker,
     pub policy_cooldown: u8,
     pub last_private_ws_mb: f64,
     pub prewake_tab: Option<(u32, Instant)>,
@@ -92,7 +97,14 @@ impl App {
 
         let tab_count = Arc::new(AtomicUsize::new(0));
         let data_root = resolve_data_root();
-        let settings = Settings::load_or_create(&data_root.join("settings.json"));
+        let settings_path = data_root.join("settings.json");
+        let settings = Settings::load_or_create(&settings_path);
+        let adblocker = Adblocker::init(
+            data_root.join("adblock"),
+            settings.adblock_whitelist.clone(),
+            settings.adblock_enabled,
+            Some(proxy.clone()),
+        );
         let cache_dir = data_root.join("cache");
         snapshot::cleanup_all_snapshots(&cache_dir);
         let csv_path = data_root.join("memory_log.csv");
@@ -114,6 +126,8 @@ impl App {
             session_dirty: false,
             last_session_save: Instant::now(),
             settings,
+            settings_path,
+            adblocker,
             policy_cooldown: 0,
             last_private_ws_mb: 0.0,
             prewake_tab: None,
@@ -141,6 +155,7 @@ impl App {
         let tab = Tab::new(id, target_url, Some(view));
         if let Some(v) = &tab.view {
             webview2_ext::attach_audio_listener(v, id, self.proxy.clone());
+            webview2_ext::attach_adblock_filter(v, id, self.adblocker.clone(), self.proxy.clone());
         }
         self.tab_manager.push_tab(tab, activate);
         self.tab_count
@@ -295,6 +310,7 @@ impl App {
                     .and_then(|id| self.tab_manager.get_mut(id))
                 {
                     active.url = url.clone();
+                    active.blocked_count = 0;
                     if let Some(view) = &active.view {
                         let _ = view.load_url(&url);
                     }
@@ -341,6 +357,9 @@ impl App {
             UiToRust::ClearCache => {
                 snapshot::cleanup_all_snapshots(&self.cache_dir);
                 log::info!("Cleared snapshot cache at {}", self.cache_dir.display());
+            }
+            UiToRust::ToggleWhitelist => {
+                self.toggle_active_whitelist();
             }
         }
     }
@@ -831,6 +850,12 @@ impl App {
 
         if let Ok(view) = self.build_tab_webview(id, &url, false) {
             webview2_ext::attach_audio_listener(&view, id, self.proxy.clone());
+            webview2_ext::attach_adblock_filter(
+                &view,
+                id,
+                self.adblocker.clone(),
+                self.proxy.clone(),
+            );
             if let Some(tab) = self.tab_manager.get_mut(id) {
                 tab.view = Some(view);
                 tab.prewaking = true;
@@ -901,6 +926,12 @@ impl App {
         match self.build_tab_webview(id, &url, false) {
             Ok(view) => {
                 webview2_ext::attach_audio_listener(&view, id, self.proxy.clone());
+                webview2_ext::attach_adblock_filter(
+                    &view,
+                    id,
+                    self.adblocker.clone(),
+                    self.proxy.clone(),
+                );
                 if let Some(tab) = self.tab_manager.get_mut(id) {
                     tab.view = Some(view);
                     tab.state = TabState::Live;
@@ -1005,6 +1036,41 @@ impl App {
         }
     }
 
+    pub fn handle_ad_blocked(&mut self, tab_id: u32) {
+        if let Some(tab) = self.tab_manager.get_mut(tab_id) {
+            tab.blocked_count = tab.blocked_count.saturating_add(1);
+            if self.tab_manager.active_id == Some(tab_id) {
+                self.sync_ui();
+            }
+        }
+    }
+
+    fn toggle_active_whitelist(&mut self) {
+        let Some(url) = self.tab_manager.active().map(|t| t.url.clone()) else {
+            return;
+        };
+        let Some(host) = adblock::extract_host(&url) else {
+            return;
+        };
+        if let Some(pos) = self
+            .settings
+            .adblock_whitelist
+            .iter()
+            .position(|h| h.eq_ignore_ascii_case(&host))
+        {
+            self.settings.adblock_whitelist.remove(pos);
+        } else {
+            self.settings.adblock_whitelist.push(host);
+        }
+        self.adblocker
+            .set_whitelist(self.settings.adblock_whitelist.clone());
+        self.settings.save(&self.settings_path);
+        if let Some(view) = self.tab_manager.active().and_then(|t| t.view.as_ref()) {
+            let _ = view.evaluate_script("location.reload()");
+        }
+        self.sync_ui();
+    }
+
     fn restore_session(&mut self) -> bool {
         let Some(saved) = session::load_or_recover(&self.session_path) else {
             return false;
@@ -1022,6 +1088,12 @@ impl App {
                 match self.build_tab_webview(st.id, &st.url, true) {
                     Ok(v) => {
                         webview2_ext::attach_audio_listener(&v, st.id, self.proxy.clone());
+                        webview2_ext::attach_adblock_filter(
+                            &v,
+                            st.id,
+                            self.adblocker.clone(),
+                            self.proxy.clone(),
+                        );
                         Some(v)
                     }
                     Err(err) => {
@@ -1132,14 +1204,24 @@ impl App {
     }
 
     fn sync_ui(&self) {
-        let active_url = self
+        let (active_url, active_blocked) = self
             .tab_manager
             .active()
-            .map(|t| t.url.clone())
+            .map(|t| (t.url.clone(), t.blocked_count))
             .unwrap_or_default();
+        let active_whitelisted = adblock::extract_host(&active_url)
+            .map(|host| {
+                self.settings
+                    .adblock_whitelist
+                    .iter()
+                    .any(|w| w.eq_ignore_ascii_case(&host))
+            })
+            .unwrap_or(false);
         let payload = RustToUi::SyncState {
             tabs: self.tab_manager.ui_state(),
             active_url,
+            active_blocked,
+            active_whitelisted,
         };
         if let Ok(json) = serde_json::to_string(&payload) {
             let _ = self
