@@ -25,21 +25,21 @@ jobs:
         run: |
           choco install innosetup -y --no-progress
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" scripts\windows-installer.iss
-      - name: Generate SHA-256 checksums
+      - name: Stage Windows artifacts flat & generate SHA-256 checksums
         shell: pwsh
         run: |
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          Copy-Item target\release\sifttab.exe out\sifttab.exe -Force
+          Copy-Item dist\SiftTab-Setup.exe out\SiftTab-Setup.exe -Force
           $lines = @(
-            ((Get-FileHash target\release\sifttab.exe -Algorithm SHA256).Hash + "  sifttab.exe"),
-            ((Get-FileHash dist\SiftTab-Setup.exe -Algorithm SHA256).Hash + "  SiftTab-Setup.exe")
+            ((Get-FileHash out\sifttab.exe -Algorithm SHA256).Hash + "  sifttab.exe"),
+            ((Get-FileHash out\SiftTab-Setup.exe -Algorithm SHA256).Hash + "  SiftTab-Setup.exe")
           )
-          $lines | Out-File -Encoding ascii windows-sha256.txt
+          $lines | Out-File -Encoding ascii out\windows-sha256.txt
       - uses: actions/upload-artifact@v4
         with:
           name: windows-bin
-          path: |
-            target/release/sifttab.exe
-            dist/SiftTab-Setup.exe
-            windows-sha256.txt
+          path: out/*
 
   build-linux:
     runs-on: ubuntu-latest
