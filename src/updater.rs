@@ -3,7 +3,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 /// GitHub repository (`owner/repo`) used for quiet startup update checks.
-pub const GITHUB_REPO: &str = "Muhamde21/lite-browser";
+pub const GITHUB_REPO: &str = "Muhamde21/sifttab";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpdateInfo {
@@ -62,7 +62,7 @@ pub fn spawn_startup_check(
         let result = rt.block_on(async move {
             let client = reqwest::Client::builder()
                 .timeout(Duration::from_secs(6))
-                .user_agent(format!("lite-browser/{current_version}"))
+                .user_agent(format!("sifttab/{current_version}"))
                 .build()
                 .ok()?;
             let url = format!("https://api.github.com/repos/{repo}/releases/latest");

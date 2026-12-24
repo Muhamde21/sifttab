@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="../../assets/banner.svg" alt="Lite Browser Banner" width="100%" />
+  <img src="../../assets/banner.svg" alt="SiftTab Banner" width="100%" />
 </p>
 
 <p align="center">
@@ -15,7 +15,7 @@
   <a href="README.tr.md">Türkçe</a>
 </p>
 
-**Lite Browser** ist ein quelloffener, besonders speichersparender Windows-Webbrowser auf Basis von **Rust** (`wry` + `tao`) und **WebView2**, der mit 20 offenen Tabs dank 3-stufiger Tab-Verwaltung (`Live` / `Suspended` / `Sleeping`) unter **500 MB RAM** bleibt.
+**SiftTab** ist ein quelloffener, besonders speichersparender Windows-Webbrowser auf Basis von **Rust** (`wry` + `tao`) und **WebView2**, der mit 20 offenen Tabs dank 3-stufiger Tab-Verwaltung (`Live` / `Suspended` / `Sleeping`) unter **500 MB RAM** bleibt.
 
 ## Hauptfunktionen
 - **3-stufige RAM-Verwaltung:** `Live` / `Suspended` / `Sleeping`, Sofort-Freigabe (`Panic Trim`) und `Private Working Set`-Anzeige.
@@ -27,20 +27,20 @@
 
 ## Download per PowerShell
 ```powershell
-$repo = "Muhamde21/lite-browser"
-$dir  = "$env:LOCALAPPDATA\Programs\LiteBrowser"
+$repo = "Muhamde21/sifttab"
+$dir  = "$env:LOCALAPPDATA\Programs\SiftTab"
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
-Invoke-WebRequest "https://github.com/$repo/releases/latest/download/lite-browser.exe" -OutFile "$dir\lite-browser.exe"
-Invoke-WebRequest "https://github.com/$repo/releases/latest/download/lite-browser.exe.sha256" -OutFile "$dir\lite-browser.exe.sha256"
-Start-Process "$dir\lite-browser.exe"
+Invoke-WebRequest "https://github.com/$repo/releases/latest/download/sifttab.exe" -OutFile "$dir\sifttab.exe"
+Invoke-WebRequest "https://github.com/$repo/releases/latest/download/sifttab.exe.sha256" -OutFile "$dir\sifttab.exe.sha256"
+Start-Process "$dir\sifttab.exe"
 ```
 
 ## Aus dem Quellcode bauen
 ```powershell
-git clone https://github.com/Muhamde21/lite-browser.git
-cd lite-browser
+git clone https://github.com/Muhamde21/sifttab.git
+cd sifttab
 cargo build --release
-.\target\release\lite-browser.exe
+.\target\release\sifttab.exe
 ```
 
 ## Lizenz & Hinweise

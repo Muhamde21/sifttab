@@ -44,7 +44,7 @@ fn install_panic_hook() {
                 .or_else(|_| std::env::var("HOME").map(|h| PathBuf::from(h).join(".local/share")))
                 .unwrap_or_else(|_| std::env::temp_dir())
         };
-        path.push("LiteBrowser");
+        path.push("SiftTab");
         let _ = fs::create_dir_all(&path);
         path.push("crash.log");
 
@@ -80,7 +80,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let proxy = event_loop.create_proxy();
 
     let window = WindowBuilder::new()
-        .with_title("Lite")
+        .with_title("SiftTab")
         .with_inner_size(LogicalSize::new(1280.0, 820.0))
         .with_min_inner_size(LogicalSize::new(520.0, 360.0))
         .build(&event_loop)?;
@@ -90,7 +90,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Err(err) => {
             log::error!("App::new failed: {err}");
             show_error_dialog(
-                "Lite Browser — WebView2 Error",
+                "SiftTab — WebView2 Error",
                 &format!(
                     "Failed to initialize WebView2 Runtime:\n{err}\n\nPlease install Microsoft Edge WebView2 Runtime (Evergreen):\nhttps://developer.microsoft.com/en-us/microsoft-edge/webview2/"
                 ),

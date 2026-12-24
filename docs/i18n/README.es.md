@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="../../assets/banner.svg" alt="Lite Browser Banner" width="100%" />
+  <img src="../../assets/banner.svg" alt="SiftTab Banner" width="100%" />
 </p>
 
 <p align="center">
@@ -15,7 +15,7 @@
   <a href="README.tr.md">Türkçe</a>
 </p>
 
-**Lite Browser** es un navegador web ligero y de código abierto para Windows, construido en **Rust** (`wry` + `tao`) sobre **WebView2**, diseñado para mantener el uso de memoria por debajo de **500 MB** con 20 pestañas abiertas mediante suspensión en 3 niveles (`Live` / `Suspended` / `Sleeping`).
+**SiftTab** es un navegador web ligero y de código abierto para Windows, construido en **Rust** (`wry` + `tao`) sobre **WebView2**, diseñado para mantener el uso de memoria por debajo de **500 MB** con 20 pestañas abiertas mediante suspensión en 3 niveles (`Live` / `Suspended` / `Sleeping`).
 
 ## Características principales
 - **Gestión de RAM en 3 niveles:** `Live` / `Suspended` / `Sleeping` + botón para liberar RAM al instante y monitor `Private Working Set`.
@@ -27,20 +27,20 @@
 
 ## Descarga y ejecución (PowerShell)
 ```powershell
-$repo = "Muhamde21/lite-browser"
-$dir  = "$env:LOCALAPPDATA\Programs\LiteBrowser"
+$repo = "Muhamde21/sifttab"
+$dir  = "$env:LOCALAPPDATA\Programs\SiftTab"
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
-Invoke-WebRequest "https://github.com/$repo/releases/latest/download/lite-browser.exe" -OutFile "$dir\lite-browser.exe"
-Invoke-WebRequest "https://github.com/$repo/releases/latest/download/lite-browser.exe.sha256" -OutFile "$dir\lite-browser.exe.sha256"
-Start-Process "$dir\lite-browser.exe"
+Invoke-WebRequest "https://github.com/$repo/releases/latest/download/sifttab.exe" -OutFile "$dir\sifttab.exe"
+Invoke-WebRequest "https://github.com/$repo/releases/latest/download/sifttab.exe.sha256" -OutFile "$dir\sifttab.exe.sha256"
+Start-Process "$dir\sifttab.exe"
 ```
 
 ## Compilar desde el código fuente
 ```powershell
-git clone https://github.com/Muhamde21/lite-browser.git
-cd lite-browser
+git clone https://github.com/Muhamde21/sifttab.git
+cd sifttab
 cargo build --release
-.\target\release\lite-browser.exe
+.\target\release\sifttab.exe
 ```
 
 ## Licencia y avisos

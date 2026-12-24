@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="../../assets/banner.svg" alt="Lite Browser Banner" width="100%" />
+  <img src="../../assets/banner.svg" alt="SiftTab Banner" width="100%" />
 </p>
 
 <p align="center">
@@ -15,7 +15,7 @@
   <a href="README.tr.md">Türkçe</a>
 </p>
 
-**Lite Browser** متصفح ويب مفتوح المصدر وخفيف الرام لنظام ويندوز، مبني بلغة **Rust** (`wry` + `tao`) فوق **WebView2**، مصمم لإبقاء استهلاك الذاكرة تحت **500 MB** مع 20 تبويباً مفتوحاً عبر إدارة تبويبات من 3 مستويات (`Live` / `Suspended` / `Sleeping`).
+**SiftTab** متصفح ويب مفتوح المصدر وخفيف الرام لنظام ويندوز، مبني بلغة **Rust** (`wry` + `tao`) فوق **WebView2**، مصمم لإبقاء استهلاك الذاكرة تحت **500 MB** مع 20 تبويباً مفتوحاً عبر إدارة تبويبات من 3 مستويات (`Live` / `Suspended` / `Sleeping`).
 
 ## الميزات الرئيسية
 - **إدارة رام ذكية (3 مستويات):** `Live` / `Suspended` / `Sleeping` + زر تحرير الرام الفوري ومراقب `Private Working Set`.
@@ -29,31 +29,31 @@
 
 **Windows (PowerShell):**
 ```powershell
-irm https://raw.githubusercontent.com/Muhamde21/lite-browser/master/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/Muhamde21/sifttab/master/scripts/install.ps1 | iex
 ```
 
 **Linux (Fedora / Ubuntu / Debian / Mint / Arch / openSUSE):**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Muhamde21/lite-browser/master/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Muhamde21/sifttab/master/scripts/install.sh | bash
 ```
-*(أو للبناء من المصدر: `curl -fsSL https://raw.githubusercontent.com/Muhamde21/lite-browser/master/scripts/install.sh | bash -s -- --from-source`)*
+*(أو للبناء من المصدر: `curl -fsSL https://raw.githubusercontent.com/Muhamde21/sifttab/master/scripts/install.sh | bash -s -- --from-source`)*
 
 ## التنزيل والتشغيل عبر PowerShell
 ```powershell
-$repo = "Muhamde21/lite-browser"
-$dir  = "$env:LOCALAPPDATA\Programs\LiteBrowser"
+$repo = "Muhamde21/sifttab"
+$dir  = "$env:LOCALAPPDATA\Programs\SiftTab"
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
-Invoke-WebRequest "https://github.com/$repo/releases/latest/download/lite-browser.exe" -OutFile "$dir\lite-browser.exe"
-Invoke-WebRequest "https://github.com/$repo/releases/latest/download/lite-browser.exe.sha256" -OutFile "$dir\lite-browser.exe.sha256"
-Start-Process "$dir\lite-browser.exe"
+Invoke-WebRequest "https://github.com/$repo/releases/latest/download/sifttab.exe" -OutFile "$dir\sifttab.exe"
+Invoke-WebRequest "https://github.com/$repo/releases/latest/download/sifttab.exe.sha256" -OutFile "$dir\sifttab.exe.sha256"
+Start-Process "$dir\sifttab.exe"
 ```
 
 ## البناء من المصدر
 ```powershell
-git clone https://github.com/Muhamde21/lite-browser.git
-cd lite-browser
+git clone https://github.com/Muhamde21/sifttab.git
+cd sifttab
 cargo build --release
-.\target\release\lite-browser.exe
+.\target\release\sifttab.exe
 ```
 
 ## التنزيل والبناء على Linux
@@ -63,37 +63,37 @@ cargo build --release
 **Ubuntu / Debian / Mint / Pop!_OS:**
 ```bash
 sudo apt update && sudo apt install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev pkg-config git
-git clone https://github.com/Muhamde21/lite-browser.git && cd lite-browser
-cargo build --release && ./target/release/lite-browser
+git clone https://github.com/Muhamde21/sifttab.git && cd sifttab
+cargo build --release && ./target/release/sifttab
 ```
 
 **Fedora / Nobara:**
 ```bash
 sudo dnf install -y webkit2gtk4.1-devel gtk3-devel libappindicator-gtk3-devel librsvg2-devel pkg-config git
-git clone https://github.com/Muhamde21/lite-browser.git && cd lite-browser
-cargo build --release && ./target/release/lite-browser
+git clone https://github.com/Muhamde21/sifttab.git && cd sifttab
+cargo build --release && ./target/release/sifttab
 ```
 
 **Arch Linux / Manjaro / EndeavourOS:**
 ```bash
 sudo pacman -S --needed webkit2gtk-4.1 gtk3 libayatana-appindicator librsvg pkgconf git
-git clone https://github.com/Muhamde21/lite-browser.git && cd lite-browser
-cargo build --release && ./target/release/lite-browser
+git clone https://github.com/Muhamde21/sifttab.git && cd sifttab
+cargo build --release && ./target/release/sifttab
 ```
 
 **openSUSE:**
 ```bash
 sudo zypper install -y webkit2gtk3-devel gtk3-devel libayatana-appindicator3-devel librsvg-devel pkg-config git
-git clone https://github.com/Muhamde21/lite-browser.git && cd lite-browser
-cargo build --release && ./target/release/lite-browser
+git clone https://github.com/Muhamde21/sifttab.git && cd sifttab
+cargo build --release && ./target/release/sifttab
 ```
 
 **تنزيل النسخة الجاهزة (GitHub Releases):**
 ```bash
 mkdir -p ~/.local/bin
-curl -L "https://github.com/Muhamde21/lite-browser/releases/latest/download/lite-browser-linux-x86_64" -o ~/.local/bin/lite-browser
-chmod +x ~/.local/bin/lite-browser
-~/.local/bin/lite-browser
+curl -L "https://github.com/Muhamde21/sifttab/releases/latest/download/sifttab-linux-x86_64" -o ~/.local/bin/sifttab
+chmod +x ~/.local/bin/sifttab
+~/.local/bin/sifttab
 ```
 
 ## الإسنادات والترخيص

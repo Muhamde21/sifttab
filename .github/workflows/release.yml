@@ -18,14 +18,14 @@ jobs:
       - name: Package Windows binary + SHA-256
         shell: pwsh
         run: |
-          $hash = (Get-FileHash target\release\lite-browser.exe -Algorithm SHA256).Hash
-          "$hash  lite-browser.exe" | Out-File -Encoding ascii lite-browser.exe.sha256
+          $hash = (Get-FileHash target\release\sifttab.exe -Algorithm SHA256).Hash
+          "$hash  sifttab.exe" | Out-File -Encoding ascii sifttab.exe.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: windows-bin
           path: |
-            target/release/lite-browser.exe
-            lite-browser.exe.sha256
+            target/release/sifttab.exe
+            sifttab.exe.sha256
 
   build-linux:
     runs-on: ubuntu-latest
@@ -39,14 +39,14 @@ jobs:
       - run: cargo build --release
       - name: Package Linux binary + SHA-256
         run: |
-          cp target/release/lite-browser lite-browser-linux-x86_64
-          sha256sum lite-browser-linux-x86_64 > lite-browser-linux-x86_64.sha256
+          cp target/release/sifttab sifttab-linux-x86_64
+          sha256sum sifttab-linux-x86_64 > sifttab-linux-x86_64.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: linux-bin
           path: |
-            lite-browser-linux-x86_64
-            lite-browser-linux-x86_64.sha256
+            sifttab-linux-x86_64
+            sifttab-linux-x86_64.sha256
 
   publish:
     needs: [ build-windows, build-linux ]

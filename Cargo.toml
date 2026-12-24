@@ -1,9 +1,9 @@
 [package]
-name = "lite-browser"
+name = "sifttab"
 version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
-description = "Lite Browser — lightweight cross-platform (Windows & Linux) browser built on wry and tao"
+description = "SiftTab — ultra-light Windows & Linux browser built with Rust, WebView2, and WebKitGTK"
 
 [dependencies]
 wry = "0.50"

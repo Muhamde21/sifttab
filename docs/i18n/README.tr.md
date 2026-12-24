@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="../../assets/banner.svg" alt="Lite Browser Banner" width="100%" />
+  <img src="../../assets/banner.svg" alt="SiftTab Banner" width="100%" />
 </p>
 
 <p align="center">
@@ -15,7 +15,7 @@
   <b>Türkçe</b>
 </p>
 
-**Lite Browser**, **Rust** (`wry` + `tao`) ve **WebView2** üzerine kurulu, açık kaynaklı ve ultra hafif bir Windows web tarayıcısıdır. 3 kademeli sekme yönetimi (`Live` / `Suspended` / `Sleeping`) ile 20 açık sekmede belleği **500 MB** altında tutmayı hedefler.
+**SiftTab**, **Rust** (`wry` + `tao`) ve **WebView2** üzerine kurulu, açık kaynaklı ve ultra hafif bir Windows web tarayıcısıdır. 3 kademeli sekme yönetimi (`Live` / `Suspended` / `Sleeping`) ile 20 açık sekmede belleği **500 MB** altında tutmayı hedefler.
 
 ## Öne Çıkan Özellikler
 - **3 kademeli RAM yönetimi:** `Live` / `Suspended` / `Sleeping`, tek tıkla RAM boşaltma (`Panic Trim`) ve `Private Working Set` takibi.
@@ -27,20 +27,20 @@
 
 ## PowerShell ile İndir ve Çalıştır
 ```powershell
-$repo = "Muhamde21/lite-browser"
-$dir  = "$env:LOCALAPPDATA\Programs\LiteBrowser"
+$repo = "Muhamde21/sifttab"
+$dir  = "$env:LOCALAPPDATA\Programs\SiftTab"
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
-Invoke-WebRequest "https://github.com/$repo/releases/latest/download/lite-browser.exe" -OutFile "$dir\lite-browser.exe"
-Invoke-WebRequest "https://github.com/$repo/releases/latest/download/lite-browser.exe.sha256" -OutFile "$dir\lite-browser.exe.sha256"
-Start-Process "$dir\lite-browser.exe"
+Invoke-WebRequest "https://github.com/$repo/releases/latest/download/sifttab.exe" -OutFile "$dir\sifttab.exe"
+Invoke-WebRequest "https://github.com/$repo/releases/latest/download/sifttab.exe.sha256" -OutFile "$dir\sifttab.exe.sha256"
+Start-Process "$dir\sifttab.exe"
 ```
 
 ## Kaynak Koddan Derle
 ```powershell
-git clone https://github.com/Muhamde21/lite-browser.git
-cd lite-browser
+git clone https://github.com/Muhamde21/sifttab.git
+cd sifttab
 cargo build --release
-.\target\release\lite-browser.exe
+.\target\release\sifttab.exe
 ```
 
 ## Lisans

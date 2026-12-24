@@ -1464,25 +1464,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
-name = "lite-browser"
-version = "0.1.0"
-dependencies = [
- "adblock",
- "env_logger",
- "log",
- "reqwest",
- "serde",
- "serde_json",
- "sha2",
- "tao",
- "tokio",
- "webview2-com",
- "windows 0.60.0",
- "windows-core 0.60.1",
- "wry",
-]
-
-[[package]]
 name = "litemap"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2527,6 +2508,25 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+
+[[package]]
+name = "sifttab"
+version = "0.1.0"
+dependencies = [
+ "adblock",
+ "env_logger",
+ "log",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tao",
+ "tokio",
+ "webview2-com",
+ "windows 0.60.0",
+ "windows-core 0.60.1",
+ "wry",
+]
 
 [[package]]
 name = "siphasher"

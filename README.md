@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="Lite Browser Banner" width="100%" />
+  <img src="assets/banner.svg" alt="SiftTab Banner" width="100%" />
 </p>
 
 <p align="center">
@@ -22,7 +22,7 @@
   <a href="docs/i18n/README.tr.md">Türkçe</a>
 </p>
 
-**Lite Browser** is an open-source, ultra-light Windows web browser built with **Rust** (`wry` + `tao`) on top of **WebView2**, designed to keep memory usage under **500 MB** with 20 open tabs using 3-tier tab lifecycle management (`Live` / `Suspended` / `Sleeping`).
+**SiftTab** is an open-source, ultra-light Windows web browser built with **Rust** (`wry` + `tao`) on top of **WebView2**, designed to keep memory usage under **500 MB** with 20 open tabs using 3-tier tab lifecycle management (`Live` / `Suspended` / `Sleeping`).
 
 ---
 
@@ -44,41 +44,41 @@
 
 **Windows (PowerShell):**
 ```powershell
-irm https://raw.githubusercontent.com/Muhamde21/lite-browser/master/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/Muhamde21/sifttab/master/scripts/install.ps1 | iex
 ```
 
 **Linux — Fedora / Ubuntu / Debian / Mint / Arch / openSUSE:**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Muhamde21/lite-browser/master/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Muhamde21/sifttab/master/scripts/install.sh | bash
 ```
-*(Or build from source on Linux: `curl -fsSL https://raw.githubusercontent.com/Muhamde21/lite-browser/master/scripts/install.sh | bash -s -- --from-source`)*
+*(Or build from source on Linux: `curl -fsSL https://raw.githubusercontent.com/Muhamde21/sifttab/master/scripts/install.sh | bash -s -- --from-source`)*
 
 ### Option 1: Direct Release Binary + `SHA-256` Verification
 
 ```powershell
-$repo = "Muhamde21/lite-browser"
-$dir  = "$env:LOCALAPPDATA\Programs\LiteBrowser"
+$repo = "Muhamde21/sifttab"
+$dir  = "$env:LOCALAPPDATA\Programs\SiftTab"
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 
-Invoke-WebRequest "https://github.com/$repo/releases/latest/download/lite-browser.exe" -OutFile "$dir\lite-browser.exe"
-Invoke-WebRequest "https://github.com/$repo/releases/latest/download/lite-browser.exe.sha256" -OutFile "$dir\lite-browser.exe.sha256"
+Invoke-WebRequest "https://github.com/$repo/releases/latest/download/sifttab.exe" -OutFile "$dir\sifttab.exe"
+Invoke-WebRequest "https://github.com/$repo/releases/latest/download/sifttab.exe.sha256" -OutFile "$dir\sifttab.exe.sha256"
 
-$expected = (Get-Content "$dir\lite-browser.exe.sha256").Split(" ")[0].Trim()
-$actual   = (Get-FileHash "$dir\lite-browser.exe" -Algorithm SHA256).Hash
+$expected = (Get-Content "$dir\sifttab.exe.sha256").Split(" ")[0].Trim()
+$actual   = (Get-FileHash "$dir\sifttab.exe" -Algorithm SHA256).Hash
 if ($expected -eq $actual) { Write-Host "SHA-256 OK" -ForegroundColor Green } else { throw "SHA-256 MISMATCH!" }
 
-Start-Process "$dir\lite-browser.exe"
+Start-Process "$dir\sifttab.exe"
 ```
 
 ### Option 2: Clone & Build from Source
 
 ```powershell
-git clone https://github.com/Muhamde21/lite-browser.git
-cd lite-browser
+git clone https://github.com/Muhamde21/sifttab.git
+cd sifttab
 cargo test
 cargo clippy -- -D warnings
 cargo build --release
-.\target\release\lite-browser.exe
+.\target\release\sifttab.exe
 ```
 
 ### 20-Tab RAM Benchmark
@@ -96,38 +96,38 @@ cargo build --release
 **Ubuntu / Debian / Linux Mint / Pop!_OS:**
 ```bash
 sudo apt update && sudo apt install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev pkg-config git
-git clone https://github.com/Muhamde21/lite-browser.git && cd lite-browser
-cargo build --release && ./target/release/lite-browser
+git clone https://github.com/Muhamde21/sifttab.git && cd sifttab
+cargo build --release && ./target/release/sifttab
 ```
 
 **Fedora / Nobara:**
 ```bash
 sudo dnf install -y webkit2gtk4.1-devel gtk3-devel libappindicator-gtk3-devel librsvg2-devel pkg-config git
-git clone https://github.com/Muhamde21/lite-browser.git && cd lite-browser
-cargo build --release && ./target/release/lite-browser
+git clone https://github.com/Muhamde21/sifttab.git && cd sifttab
+cargo build --release && ./target/release/sifttab
 ```
 
 **Arch Linux / Manjaro / EndeavourOS:**
 ```bash
 sudo pacman -S --needed webkit2gtk-4.1 gtk3 libayatana-appindicator librsvg pkgconf git
-git clone https://github.com/Muhamde21/lite-browser.git && cd lite-browser
-cargo build --release && ./target/release/lite-browser
+git clone https://github.com/Muhamde21/sifttab.git && cd sifttab
+cargo build --release && ./target/release/sifttab
 ```
 
 **openSUSE Tumbleweed / Leap:**
 ```bash
 sudo zypper install -y webkit2gtk3-devel gtk3-devel libayatana-appindicator3-devel librsvg-devel pkg-config git
-git clone https://github.com/Muhamde21/lite-browser.git && cd lite-browser
-cargo build --release && ./target/release/lite-browser
+git clone https://github.com/Muhamde21/sifttab.git && cd sifttab
+cargo build --release && ./target/release/sifttab
 ```
 
 #### 2. Download prebuilt Linux binary from GitHub Releases
 
 ```bash
 mkdir -p ~/.local/bin
-curl -L "https://github.com/Muhamde21/lite-browser/releases/latest/download/lite-browser-linux-x86_64" -o ~/.local/bin/lite-browser
-chmod +x ~/.local/bin/lite-browser
-~/.local/bin/lite-browser
+curl -L "https://github.com/Muhamde21/sifttab/releases/latest/download/sifttab-linux-x86_64" -o ~/.local/bin/sifttab
+chmod +x ~/.local/bin/sifttab
+~/.local/bin/sifttab
 ```
 
 See also: [docs/linux-install.md](docs/linux-install.md)
@@ -159,7 +159,7 @@ See also: [docs/linux-install.md](docs/linux-install.md)
 
 ## Attributions & Disclaimers
 
-- **Independence & Trademarks:** Lite Browser is an independent project and is **not** affiliated with, sponsored by, or endorsed by **Microsoft** or **DuckDuckGo**. All names and trademarks belong to their respective owners.
+- **Independence & Trademarks:** SiftTab is an independent project and is **not** affiliated with, sponsored by, or endorsed by **Microsoft** or **DuckDuckGo**. All names and trademarks belong to their respective owners.
 - **DuckDuckGo:** Default search provider (referenced in text only; no logo used). Results come from [DuckDuckGo](https://duckduckgo.com/).
 - **Microsoft Edge WebView2 Runtime:** Lite uses Microsoft's WebView2 Runtime at runtime and does **not** bundle it in this repository. Official redistribution guide: [learn.microsoft.com/.../webview2/how-to/distribute](https://learn.microsoft.com/en-us/microsoft-edge/webview2/how-to/distribute) · Privacy docs: [data-and-privacy](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/data-and-privacy) · Download & license terms: [developer.microsoft.com/microsoft-edge/webview2](https://developer.microsoft.com/microsoft-edge/webview2/).
 - **Filter Lists (EasyList & EasyPrivacy):** Authored by **The EasyList authors** ([easylist.to](https://easylist.to/)), dual-licensed under `GPL-3.0-or-later` or `CC BY-SA 3.0`, loaded unmodified.
@@ -168,7 +168,7 @@ See also: [docs/linux-install.md](docs/linux-install.md)
 
 ## Privacy
 
-- **Local Storage:** Session (`session.json`), settings (`settings.json`), history, bookmarks, reading list, adblock cache (`engine.dat`), download states (`*.lite-part` without cookies), and WebView2 profile live inside `%LOCALAPPDATA%\LiteBrowser\UserData`.
+- **Local Storage:** Session (`session.json`), settings (`settings.json`), history, bookmarks, reading list, adblock cache (`engine.dat`), download states (`*.lite-part` without cookies), and WebView2 profile live inside `%LOCALAPPDATA%\SiftTab\UserData`.
 - **DuckDuckGo:** Search queries are sent to `https://duckduckgo.com/?q=...` only when you search.
 - **Microsoft WebView2:** Page rendering, runtime updates, and default runtime diagnostics are handled by Microsoft's WebView2 Runtime per its privacy docs.
 - **Update Check:** Sends one anonymous `GET` request to GitHub Releases API on startup (can be disabled in `settings.json`).

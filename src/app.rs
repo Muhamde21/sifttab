@@ -2184,7 +2184,7 @@ fn render_diagnostics_html(
         "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Lite Diagnostics</title>\
         <style>body{{font-family:'Segoe UI',sans-serif;padding:24px;background:#1e2024;color:#f2f4f8;}}\
         code{{background:#2b2d32;padding:2px 6px;border-radius:4px;}}</style></head><body>\
-        <h2>Lite Browser Diagnostics</h2>\
+        <h2>SiftTab Diagnostics</h2>\
         <p><b>WebView2 Runtime:</b> <code>{runtime_ver}</code></p>\
         <p><b>Open Tabs:</b> {open_tabs}</p>\
         <p><b>Last Private WS:</b> {last_pws:.1} MB</p>\
@@ -2211,13 +2211,13 @@ fn content_rect(width: u32, height: u32) -> Rect {
 
 fn resolve_data_root() -> PathBuf {
     if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
-        return PathBuf::from(local_app_data).join("LiteBrowser");
+        return PathBuf::from(local_app_data).join("SiftTab");
     }
     if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
-        return PathBuf::from(xdg).join("LiteBrowser");
+        return PathBuf::from(xdg).join("SiftTab");
     }
     if let Ok(home) = std::env::var("HOME") {
-        return PathBuf::from(home).join(".local/share/LiteBrowser");
+        return PathBuf::from(home).join(".local/share/SiftTab");
     }
     std::env::temp_dir().join("lite-browser")
 }
@@ -2278,7 +2278,7 @@ fn render_reading_list_html(path: &Path) -> String {
         rows = String::from("<p style='color:#9aa0ab;'>Reading list is empty. Save pages from the toolbar or Settings.</p>");
     }
     format!(
-        "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Reading List — Lite</title>\
+        "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Reading List — SiftTab</title>\
         <style>body{{font-family:system-ui,'Segoe UI',sans-serif;padding:24px;background:#14161a;color:#f2f4f8;max-width:760px;margin:auto;}}</style></head>\
         <body><h2>Reading List</h2>{rows}</body></html>"
     )
@@ -2287,7 +2287,7 @@ fn render_reading_list_html(path: &Path) -> String {
 fn render_reader_html(encoded_url: &str) -> String {
     let clean = escape_html(encoded_url);
     format!(
-        "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Reader Mode — Lite</title>\
+        "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Reader Mode — SiftTab</title>\
         <style>body{{font-family:Georgia,system-ui,serif;padding:36px 24px;background:#181a1f;color:#e6e8ec;max-width:680px;margin:auto;line-height:1.75;}}\
         a{{color:#12a594;}}</style></head>\
         <body><h2>Lightweight Reader Mode</h2>\
@@ -2323,7 +2323,7 @@ fn render_extensions_html(enabled: bool) -> String {
     let checked = if enabled { "checked" } else { "" };
     let dir_esc = escape_html(&ext_dir.to_string_lossy());
     format!(
-        "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Extensions — Lite</title>\
+        "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Extensions — SiftTab</title>\
         <style>body{{font-family:system-ui,'Segoe UI',sans-serif;padding:24px;background:#14161a;color:#f2f4f8;max-width:760px;margin:auto;}}\
         .card{{background:#1e2024;border:1px solid #30343c;padding:16px;border-radius:8px;margin-bottom:16px;}}\
         .row{{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid #2a2e36;}}\
@@ -2356,7 +2356,7 @@ input,select{{background:#1e2024;color:#f2f4f8;border:1px solid #3d4048;border-r
 button{{padding:8px 16px;border:none;border-radius:6px;background:#12a594;color:#0b1413;font-weight:600;cursor:pointer;margin-right:8px;}}
 button.sec{{background:#3d4048;color:#f2f4f8;}}
 </style></head><body>
-<h2>Lite Browser Settings</h2>
+<h2>SiftTab Settings</h2>
 <div class='card'><b>Live Stats:</b> {open_tabs} open tabs | Private WS: {last_pws:.1} MB | <a href='lite://reading-list' style='color:#12a594;text-decoration:none;'>Reading List</a> &middot; <a href='lite://extensions' style='color:#12a594;text-decoration:none;'>Extensions</a> &middot; <a href='lite://about' style='color:#12a594;text-decoration:none;'>About &amp; Licenses</a></div>
 <div class='card'>
   <h3>Memory &amp; Performance</h3>
@@ -2464,13 +2464,13 @@ fn render_about_html() -> String {
     let icon = include_str!("../assets/lite-icon.svg");
     let licenses = escape_html(include_str!("../THIRD_PARTY_LICENSES.md"));
     format!(
-        "<!DOCTYPE html><html><head><meta charset='utf-8'><title>About Lite</title>\
+        "<!DOCTYPE html><html><head><meta charset='utf-8'><title>About SiftTab</title>\
         <style>body{{font-family:system-ui,'Segoe UI',sans-serif;padding:24px;background:#14161a;color:#f2f4f8;max-width:860px;margin:auto;line-height:1.5;}}\
         .hdr{{display:flex;align-items:center;gap:12px;margin-bottom:16px;}} .hdr svg{{width:44px;height:44px;}}\
         .card{{background:#1e2024;border:1px solid #30343c;padding:16px;border-radius:8px;margin-bottom:16px;}}\
         a{{color:#12a594;text-decoration:none;}} pre{{white-space:pre-wrap;font-size:12px;color:#c9d1d9;max-height:520px;overflow:auto;background:#111317;padding:12px;border-radius:6px;border:1px solid #262a31;}}</style></head>\
         <body>\
-        <div class='hdr'>{icon}<div><h2 style='margin:0;'>Lite Browser</h2><small style='color:#9aa0ab;'>Independent project &middot; Uses Microsoft Edge WebView2 Runtime</small></div></div>\
+        <div class='hdr'>{icon}<div><h2 style='margin:0;'>SiftTab</h2><small style='color:#9aa0ab;'>Independent project &middot; Uses Microsoft Edge WebView2 Runtime</small></div></div>\
         <div class='card'>\
         <p>This project is independent and is <b>not</b> affiliated with, sponsored by, or endorsed by Microsoft or DuckDuckGo. All product names and trademarks belong to their respective owners.</p>\
         <p>Search results (default engine) are provided by <a href='https://duckduckgo.com'>DuckDuckGo</a>. Adblock filter lists (EasyList &amp; EasyPrivacy) are authored by <a href='https://easylist.to/'>The EasyList authors</a> (GPL-3.0-or-later OR CC BY-SA 3.0).</p>\

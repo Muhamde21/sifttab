@@ -1,10 +1,10 @@
 $ErrorActionPreference = "Stop"
-$repo = "Muhamde21/lite-browser"
-$installDir = Join-Path $env:LOCALAPPDATA "Programs\LiteBrowser"
-$exePath = Join-Path $installDir "lite-browser.exe"
+$repo = "Muhamde21/sifttab"
+$installDir = Join-Path $env:LOCALAPPDATA "Programs\SiftTab"
+$exePath = Join-Path $installDir "sifttab.exe"
 $hashPath = "$exePath.sha256"
 
-Write-Host "==> Lite Browser Windows Installer" -ForegroundColor Cyan
+Write-Host "==> SiftTab Windows Installer" -ForegroundColor Cyan
 New-Item -ItemType Directory -Force -Path $installDir | Out-Null
 
 # 1. Ensure Microsoft Edge WebView2 Runtime is installed (official Evergreen Bootstrapper)
@@ -30,8 +30,8 @@ if (-not $hasWv2) {
 # 2. Download latest release + SHA-256 verification
 Write-Host "==> Downloading latest release from GitHub..." -ForegroundColor Cyan
 $baseUrl = "https://github.com/$repo/releases/latest/download"
-Invoke-WebRequest "$baseUrl/lite-browser.exe" -OutFile $exePath
-Invoke-WebRequest "$baseUrl/lite-browser.exe.sha256" -OutFile $hashPath
+Invoke-WebRequest "$baseUrl/sifttab.exe" -OutFile $exePath
+Invoke-WebRequest "$baseUrl/sifttab.exe.sha256" -OutFile $hashPath
 
 $expected = (Get-Content $hashPath).Split(" ")[0].Trim()
 $actual = (Get-FileHash $exePath -Algorithm SHA256).Hash
@@ -48,10 +48,10 @@ foreach ($lnkDir in @(
     [Environment]::GetFolderPath("Desktop"),
     (Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs")
 )) {
-    $lnk = $wsh.CreateShortcut((Join-Path $lnkDir "Lite Browser.lnk"))
+    $lnk = $wsh.CreateShortcut((Join-Path $lnkDir "SiftTab.lnk"))
     $lnk.TargetPath = $exePath
     $lnk.WorkingDirectory = $installDir
-    $lnk.Description = "Lite Browser"
+    $lnk.Description = "SiftTab"
     $lnk.Save()
 }
 

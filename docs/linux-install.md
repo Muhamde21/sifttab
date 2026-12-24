@@ -1,6 +1,6 @@
 # Linux Installation Guide (All Major Distros)
 
-Lite Browser uses **GTK 3** and **WebKitGTK 4.1** (`wry` + `tao`) on Linux.
+SiftTab uses **GTK 3** and **WebKitGTK 4.1** (`wry` + `tao`) on Linux.
 
 ## 1. Install Runtime / Build Dependencies
 
@@ -33,22 +33,22 @@ sudo zypper install -y webkit2gtk3-devel gtk3-devel libayatana-appindicator3-dev
 
 ```bash
 mkdir -p ~/.local/bin
-curl -L "https://github.com/Muhamde21/lite-browser/releases/latest/download/lite-browser-linux-x86_64" -o ~/.local/bin/lite-browser
-chmod +x ~/.local/bin/lite-browser
-~/.local/bin/lite-browser
+curl -L "https://github.com/Muhamde21/sifttab/releases/latest/download/sifttab-linux-x86_64" -o ~/.local/bin/sifttab
+chmod +x ~/.local/bin/sifttab
+~/.local/bin/sifttab
 ```
 
 ## 3. Build from Source
 
 ```bash
-git clone https://github.com/Muhamde21/lite-browser.git
-cd lite-browser
+git clone https://github.com/Muhamde21/sifttab.git
+cd sifttab
 cargo build --release
-./target/release/lite-browser
+./target/release/sifttab
 ```
 
 ## Optional Antivirus Support on Linux
-Install **ClamAV** (`clamscan`) and Lite Browser will automatically scan completed downloads and delete detected threats:
+Install **ClamAV** (`clamscan`) and SiftTab will automatically scan completed downloads and delete detected threats:
 ```bash
 # Ubuntu/Debian:
 sudo apt install -y clamav && sudo freshclam

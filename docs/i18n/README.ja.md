@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="../../assets/banner.svg" alt="Lite Browser Banner" width="100%" />
+  <img src="../../assets/banner.svg" alt="SiftTab Banner" width="100%" />
 </p>
 
 <p align="center">
@@ -15,7 +15,7 @@
   <a href="README.tr.md">Türkçe</a>
 </p>
 
-**Lite Browser** は **Rust**（`wry` + `tao`）と **WebView2** で構築されたオープンソースの超軽量 Windows ブラウザです。3段階タブ管理（`Live` / `Suspended` / `Sleeping`）により、20タブを開いた状態でもメモリを **500 MB** 以下に抑えるよう設計されています。
+**SiftTab** は **Rust**（`wry` + `tao`）と **WebView2** で構築されたオープンソースの超軽量 Windows ブラウザです。3段階タブ管理（`Live` / `Suspended` / `Sleeping`）により、20タブを開いた状態でもメモリを **500 MB** 以下に抑えるよう設計されています。
 
 ## 主な機能
 - **3段階メモリ管理：** `Live` / `Suspended` / `Sleeping`、ワンクリック解放（`Panic Trim`）、`Private Working Set` 表示。
@@ -27,20 +27,20 @@
 
 ## PowerShell でダウンロード・起動
 ```powershell
-$repo = "Muhamde21/lite-browser"
-$dir  = "$env:LOCALAPPDATA\Programs\LiteBrowser"
+$repo = "Muhamde21/sifttab"
+$dir  = "$env:LOCALAPPDATA\Programs\SiftTab"
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
-Invoke-WebRequest "https://github.com/$repo/releases/latest/download/lite-browser.exe" -OutFile "$dir\lite-browser.exe"
-Invoke-WebRequest "https://github.com/$repo/releases/latest/download/lite-browser.exe.sha256" -OutFile "$dir\lite-browser.exe.sha256"
-Start-Process "$dir\lite-browser.exe"
+Invoke-WebRequest "https://github.com/$repo/releases/latest/download/sifttab.exe" -OutFile "$dir\sifttab.exe"
+Invoke-WebRequest "https://github.com/$repo/releases/latest/download/sifttab.exe.sha256" -OutFile "$dir\sifttab.exe.sha256"
+Start-Process "$dir\sifttab.exe"
 ```
 
 ## ソースからビルド
 ```powershell
-git clone https://github.com/Muhamde21/lite-browser.git
-cd lite-browser
+git clone https://github.com/Muhamde21/sifttab.git
+cd sifttab
 cargo build --release
-.\target\release\lite-browser.exe
+.\target\release\sifttab.exe
 ```
 
 ## ライセンスと免責事項

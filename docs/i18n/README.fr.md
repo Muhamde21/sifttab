@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="../../assets/banner.svg" alt="Lite Browser Banner" width="100%" />
+  <img src="../../assets/banner.svg" alt="SiftTab Banner" width="100%" />
 </p>
 
 <p align="center">
@@ -15,7 +15,7 @@
   <a href="README.tr.md">Türkçe</a>
 </p>
 
-**Lite Browser** est un navigateur web open source ultra-léger pour Windows, écrit en **Rust** (`wry` + `tao`) sur **WebView2**, conçu pour rester sous **500 Mo de RAM** avec 20 onglets ouverts grâce à la mise en veille à 3 niveaux (`Live` / `Suspended` / `Sleeping`).
+**SiftTab** est un navigateur web open source ultra-léger pour Windows, écrit en **Rust** (`wry` + `tao`) sur **WebView2**, conçu pour rester sous **500 Mo de RAM** avec 20 onglets ouverts grâce à la mise en veille à 3 niveaux (`Live` / `Suspended` / `Sleeping`).
 
 ## Fonctionnalités clés
 - **Gestion RAM à 3 niveaux :** `Live` / `Suspended` / `Sleeping` + bouton de libération immédiate de la RAM et suivi `Private Working Set`.
@@ -27,20 +27,20 @@
 
 ## Téléchargement (PowerShell)
 ```powershell
-$repo = "Muhamde21/lite-browser"
-$dir  = "$env:LOCALAPPDATA\Programs\LiteBrowser"
+$repo = "Muhamde21/sifttab"
+$dir  = "$env:LOCALAPPDATA\Programs\SiftTab"
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
-Invoke-WebRequest "https://github.com/$repo/releases/latest/download/lite-browser.exe" -OutFile "$dir\lite-browser.exe"
-Invoke-WebRequest "https://github.com/$repo/releases/latest/download/lite-browser.exe.sha256" -OutFile "$dir\lite-browser.exe.sha256"
-Start-Process "$dir\lite-browser.exe"
+Invoke-WebRequest "https://github.com/$repo/releases/latest/download/sifttab.exe" -OutFile "$dir\sifttab.exe"
+Invoke-WebRequest "https://github.com/$repo/releases/latest/download/sifttab.exe.sha256" -OutFile "$dir\sifttab.exe.sha256"
+Start-Process "$dir\sifttab.exe"
 ```
 
 ## Compiler depuis les sources
 ```powershell
-git clone https://github.com/Muhamde21/lite-browser.git
-cd lite-browser
+git clone https://github.com/Muhamde21/sifttab.git
+cd sifttab
 cargo build --release
-.\target\release\lite-browser.exe
+.\target\release\sifttab.exe
 ```
 
 ## Licence et mentions
