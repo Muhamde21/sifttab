@@ -25,6 +25,19 @@
 - **خصوصية وإنتاجية:** تبويبات خاصة (`Ctrl+Shift+N`)، شريط أذونات، `HTTPS-Only`، إزالة معلمات التتبع، `Ctrl+K`، حفظ كـ `PDF`، قائمة القراءة، واستيراد إضافات Chromium/Edge.
 - **تحديثات هادئة:** فحص GitHub Releases مرة واحدة عند الإقلاع مع شريط قابل للتجاهل.
 
+## المثبّت التلقائي (أمر واحد)
+
+**Windows (PowerShell):**
+```powershell
+irm https://raw.githubusercontent.com/Muhamde21/lite-browser/master/scripts/install.ps1 | iex
+```
+
+**Linux (Fedora / Ubuntu / Debian / Mint / Arch / openSUSE):**
+```bash
+curl -fsSL https://raw.githubusercontent.com/Muhamde21/lite-browser/master/scripts/install.sh | bash
+```
+*(أو للبناء من المصدر: `curl -fsSL https://raw.githubusercontent.com/Muhamde21/lite-browser/master/scripts/install.sh | bash -s -- --from-source`)*
+
 ## التنزيل والتشغيل عبر PowerShell
 ```powershell
 $repo = "Muhamde21/lite-browser"

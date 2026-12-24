@@ -38,7 +38,20 @@
 
 ---
 
-## Download & Run via CLI (PowerShell)
+## Download & Run via CLI
+
+### One-Line Installer (Recommended)
+
+**Windows (PowerShell):**
+```powershell
+irm https://raw.githubusercontent.com/Muhamde21/lite-browser/master/scripts/install.ps1 | iex
+```
+
+**Linux — Fedora / Ubuntu / Debian / Mint / Arch / openSUSE:**
+```bash
+curl -fsSL https://raw.githubusercontent.com/Muhamde21/lite-browser/master/scripts/install.sh | bash
+```
+*(Or build from source on Linux: `curl -fsSL https://raw.githubusercontent.com/Muhamde21/lite-browser/master/scripts/install.sh | bash -s -- --from-source`)*
 
 ### Option 1: Direct Release Binary + `SHA-256` Verification
 
