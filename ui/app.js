@@ -6,6 +6,14 @@
   const permText = document.getElementById("perm-text");
   const permAllow = document.getElementById("perm-allow");
   const permDeny = document.getElementById("perm-deny");
+  const trimBtn = document.getElementById("trim-btn");
+  const pdfBtn = document.getElementById("pdf-btn");
+  const dlToast = document.getElementById("dl-toast");
+  const dlToastTitle = document.getElementById("dl-toast-title");
+  const dlToastMsg = document.getElementById("dl-toast-msg");
+  const quickSwitcher = document.getElementById("quick-switcher");
+  const qsInput = document.getElementById("qs-input");
+  let dlToastTimer = null;
   let activePermId = null;
   const backBtn = document.getElementById("back-btn");
   const forwardBtn = document.getElementById("forward-btn");
@@ -234,11 +242,39 @@
       activePermId = msg.id;
       permText.textContent = (msg.origin || "This site") + " requests " + (msg.kind || "permission");
       permBar.hidden = false;
+    } else if (msg.type === "download_toast") {
+      dlToastTitle.textContent = msg.file_name || "Download";
+      dlToastMsg.textContent = msg.message || "";
+      dlToast.classList.toggle("blocked", msg.kind === "blocked" || msg.kind === "threat");
+      dlToast.hidden = false;
+      clearTimeout(dlToastTimer);
+      dlToastTimer = setTimeout(() => { dlToast.hidden = true; }, msg.kind === "blocked" ? 9000 : 5000);
+    } else if (msg.type === "toggle_quick_switcher") {
+      quickSwitcher.hidden = !quickSwitcher.hidden;
+      if (!quickSwitcher.hidden) { qsInput.value = ""; qsInput.focus(); }
     }
   };
 
   newTabBtn.addEventListener("click", () => send({ type: "new_tab", url: null }));
   if (privateTabBtn) privateTabBtn.addEventListener("click", () => send({ type: "new_private_tab", url: null }));
+  if (trimBtn) trimBtn.addEventListener("click", () => send({ type: "panic_trim" }));
+  if (pdfBtn) pdfBtn.addEventListener("click", () => send({ type: "print_to_pdf" }));
+  if (dlToast) dlToast.addEventListener("click", () => { dlToast.hidden = true; send({ type: "open_downloads" }); });
+  if (qsInput) qsInput.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") quickSwitcher.hidden = true;
+    if (e.key === "Enter" && qsInput.value.trim()) {
+      send({ type: "navigate", input: qsInput.value.trim() });
+      quickSwitcher.hidden = true;
+    }
+  });
+  window.addEventListener("keydown", (e) => {
+    if (e.ctrlKey && e.key.toLowerCase() === "j") { e.preventDefault(); send({ type: "open_downloads" }); }
+    if (e.ctrlKey && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      quickSwitcher.hidden = !quickSwitcher.hidden;
+      if (!quickSwitcher.hidden) { qsInput.value = ""; qsInput.focus(); }
+    }
+  });
   if (permAllow) permAllow.addEventListener("click", () => {
     if (activePermId !== null) send({ type: "permission_decision", id: activePermId, allow: true });
     activePermId = null;

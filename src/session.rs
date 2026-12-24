@@ -14,6 +14,8 @@ pub struct SavedTab {
     pub scroll_x: f64,
     pub scroll_y: f64,
     pub pinned: bool,
+    #[serde(default)]
+    pub group: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -106,6 +108,7 @@ mod tests {
                     scroll_x: 0.0,
                     scroll_y: 120.0,
                     pinned: false,
+                    group: None,
                 },
                 SavedTab {
                     id: 2,
@@ -115,6 +118,7 @@ mod tests {
                     scroll_x: 0.0,
                     scroll_y: 0.0,
                     pinned: true,
+                    group: None,
                 },
             ],
             closed_urls: vec![String::from("https://crates.io")],
@@ -148,6 +152,7 @@ mod tests {
                 scroll_x: 0.0,
                 scroll_y: 0.0,
                 pinned: false,
+                group: None,
             }],
             closed_urls: vec![],
         };

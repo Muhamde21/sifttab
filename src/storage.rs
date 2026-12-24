@@ -19,6 +19,115 @@ pub struct Bookmark {
     pub title: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ReadingListItem {
+    pub url: String,
+    pub title: String,
+    pub saved_at: u64,
+}
+
+pub fn load_reading_list(path: &Path) -> Vec<ReadingListItem> {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+pub fn add_or_remove_reading_list(
+    path: &Path,
+    items: &mut Vec<ReadingListItem>,
+    url: &str,
+    title: &str,
+) -> bool {
+    let clean = sanitize_history_url(url);
+    if let Some(pos) = items.iter().position(|i| i.url == clean) {
+        items.remove(pos);
+        save_json(path, items);
+        false
+    } else {
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        items.push(ReadingListItem {
+            url: clean.clone(),
+            title: if title.is_empty() {
+                clean
+            } else {
+                title.to_string()
+            },
+            saved_at: ts,
+        });
+        save_json(path, items);
+        true
+    }
+}
+
+/// Removes common marketing/tracking query parameters (`utm_*`, `fbclid`, `gclid`, etc.)
+/// with zero RAM overhead before navigation.
+pub fn strip_tracking_params(url: &str) -> String {
+    let Some((before_frag, frag)) = url
+        .split_once('#')
+        .map(|(a, b)| (a, Some(b)))
+        .or(Some((url, None)))
+    else {
+        return url.to_string();
+    };
+    let Some((base, query)) = before_frag.split_once('?') else {
+        return url.to_string();
+    };
+    const TRACK_KEYS: &[&str] = &[
+        "fbclid",
+        "gclid",
+        "dclid",
+        "msclkid",
+        "mc_cid",
+        "mc_eid",
+        "yclid",
+        "igshid",
+        "si",
+        "spm",
+    ];
+    let kept: Vec<&str> = query
+        .split('&')
+        .filter(|pair| {
+            let key = pair
+                .split_once('=')
+                .map(|(k, _)| k)
+                .unwrap_or(pair)
+                .to_ascii_lowercase();
+            !key.starts_with("utm_") && !TRACK_KEYS.contains(&key.as_str())
+        })
+        .collect();
+    let mut out = if kept.is_empty() {
+        base.to_string()
+    } else {
+        format!("{base}?{}", kept.join("&"))
+    };
+    if let Some(f) = frag {
+        out.push('#');
+        out.push_str(f);
+    }
+    out
+}
+
+/// Upgrades plain `http://` URLs to `https://` when HTTPS-Only mode is enabled
+/// (skips localhost / loopback addresses so local dev servers keep working).
+pub fn upgrade_to_https(url: &str) -> String {
+    let trimmed = url.trim();
+    if let Some(rest) = trimmed.strip_prefix("http://") {
+        let host = rest.split('/').next().unwrap_or(rest).to_ascii_lowercase();
+        let is_local = host == "localhost"
+            || host.starts_with("localhost:")
+            || host.starts_with("127.")
+            || host.starts_with("[::1]");
+        if !is_local {
+            return format!("https://{rest}");
+        }
+    }
+    trimmed.to_string()
+}
+
 pub fn load_history(path: &Path) -> Vec<HistoryEntry> {
     fs::read_to_string(path)
         .ok()

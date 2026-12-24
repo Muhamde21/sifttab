@@ -617,6 +617,27 @@ async fn finalize_completion(shared: &Arc<Mutex<SharedRunState>>, target_path: &
         st.part.expected_sha256.clone()
     };
 
+    // Real Windows Defender scan before exposing the downloaded file to the user.
+    let tp_scan = target_path.to_path_buf();
+    let scan_res =
+        tokio::task::spawn_blocking(move || crate::downloader::safety::scan_file_with_defender(&tp_scan))
+            .await;
+    if let Ok(crate::downloader::safety::ScanVerdict::Threat(detail)) = scan_res {
+        let _ = std::fs::remove_file(target_path);
+        let _ = std::fs::remove_file(part_file_path(target_path));
+        let mut st = shared.lock().unwrap_or_else(|e| e.into_inner());
+        st.error = Some(format!("Antivirus Blocked & Deleted: {detail}"));
+        st.part.status = DownloadStatus::Failed;
+        return;
+    } else if let Ok(crate::downloader::safety::ScanVerdict::Clean) = scan_res {
+        let mut st = shared.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(prev) = st.part.notice.as_mut() {
+            prev.push_str(" · Scanned clean by Windows Defender");
+        } else {
+            st.part.notice = Some(String::from("Scanned clean by Windows Defender"));
+        }
+    }
+
     if let Some(exp) = expected.filter(|s| !s.trim().is_empty()) {
         let tp = target_path.to_path_buf();
         let actual_res = tokio::task::spawn_blocking(move || compute_file_sha256(&tp)).await;

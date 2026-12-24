@@ -1,3 +1,4 @@
+pub mod safety;
 pub mod segment;
 pub mod state;
 pub mod worker;
@@ -242,6 +243,12 @@ impl DownloadManager {
             .and_then(|p| p.disposition_name.clone())
             .or_else(|| req.suggested_name.clone())
             .unwrap_or_else(|| filename_from_url(&req.url));
+
+        if let safety::PreDownloadVerdict::Block(reason) =
+            safety::assess_pre_download(&req.url, &raw_name, &req.mime_type)
+        {
+            return Err(reason);
+        }
 
         let target_path = resolve_safe_target_path(&self.downloads_dir, &raw_name)?;
         let file_name = target_path

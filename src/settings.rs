@@ -24,6 +24,13 @@ pub struct Settings {
     pub max_concurrent_downloads: usize,
     pub download_speed_limit_kbps: u64,
     pub extensions_enabled: bool,
+    pub sleep_whitelist: Vec<String>,
+    pub sleep_blacklist: Vec<String>,
+    pub ram_saver_mode: bool,
+    pub clear_on_exit: bool,
+    pub strip_tracking_params: bool,
+    pub https_only: bool,
+    pub auto_cache_cap_mb: u64,
 }
 
 impl Default for Settings {
@@ -49,6 +56,13 @@ impl Default for Settings {
             max_concurrent_downloads: 3,
             download_speed_limit_kbps: 0,
             extensions_enabled: false,
+            sleep_whitelist: Vec::new(),
+            sleep_blacklist: Vec::new(),
+            ram_saver_mode: false,
+            clear_on_exit: false,
+            strip_tracking_params: true,
+            https_only: true,
+            auto_cache_cap_mb: 150,
         }
     }
 }

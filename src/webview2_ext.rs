@@ -671,6 +671,30 @@ pub fn attach_permission_handler(
     }
 }
 
+/// Prints the active WebView2 page to PDF (`ICoreWebView2_7::PrintToPdf`) with zero extra crates.
+pub fn print_page_to_pdf(view: &WebView, out_path: &Path) -> bool {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_7;
+    let Some(core) = core_webview2(view) else {
+        return false;
+    };
+    let Ok(wv7) = core.cast::<ICoreWebView2_7>() else {
+        return false;
+    };
+    if let Some(parent) = out_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let path_h = HSTRING::from(out_path.to_string_lossy().as_ref());
+    let handler = webview2_com::PrintToPdfCompletedHandler::create(Box::new(|err, ok| {
+        if err.is_ok() && ok {
+            log::info!("Saved page PDF successfully");
+        } else {
+            log::warn!("PrintToPdf failed");
+        }
+        Ok(())
+    }));
+    unsafe { wv7.PrintToPdf(&path_h, None, &handler).is_ok() }
+}
+
 /// Resolves a deferred `PermissionRequested` prompt on the STA UI thread.
 pub fn complete_permission_deferral(perm_id: u64, allow: bool) {
     let pending = PENDING_PERMISSIONS.with(|m| m.borrow_mut().remove(&perm_id));

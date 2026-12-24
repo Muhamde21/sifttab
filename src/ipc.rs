@@ -11,6 +11,11 @@ pub enum UiToRust {
     NewTab { url: Option<String> },
     NewPrivateTab { url: Option<String> },
     PermissionDecision { id: u64, allow: bool },
+    PanicTrim,
+    TogglePinTab { id: u32 },
+    ToggleReadingList,
+    OpenDownloads,
+    PrintToPdf,
     CloseTab { id: u32 },
     SwitchTab { id: u32 },
     SwitchTabNumber { num: u8 },
@@ -109,6 +114,12 @@ pub enum RustToUi {
         origin: String,
         kind: String,
     },
+    DownloadToast {
+        kind: String,
+        file_name: String,
+        message: String,
+    },
+    ToggleQuickSwitcher,
 }
 
 /// Converts user address-bar input into a navigable URL or search query.

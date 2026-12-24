@@ -118,6 +118,12 @@
         <svg width="13" height="13"><use href="#i-download"/></svg>
         <span id="dl-badge-text" hidden>0</span>
       </button>
+      <button class="icon-btn" id="trim-btn" title="Free RAM Now (Sleep background tabs)" aria-label="Free RAM">
+        <svg width="13" height="13"><use href="#i-shield"/></svg>
+      </button>
+      <button class="icon-btn" id="pdf-btn" title="Save Page as PDF" aria-label="Save PDF">
+        <svg width="13" height="13"><use href="#i-download"/></svg>
+      </button>
       <button class="icon-btn" id="settings-btn" title="Settings (lite://settings)" aria-label="Settings">
         <svg width="14" height="14"><use href="#i-sliders"/></svg>
       </button>
@@ -125,11 +131,27 @@
         <svg width="14" height="14"><use href="#i-theme"/></svg>
       </button>
     </div>
-    <style>#perm-bar[hidden]{display:none !important;}</style>
+    <style>
+      #perm-bar[hidden], #dl-toast[hidden], #quick-switcher[hidden]{display:none !important;}
+      #dl-toast{position:fixed;top:76px;right:12px;z-index:999;min-width:260px;max-width:360px;padding:10px 12px;border-radius:8px;border:1px solid var(--accent);background:var(--surface);color:var(--fg);font-size:12px;display:flex;align-items:center;gap:8px;cursor:pointer;}
+      #dl-toast.blocked{border-color:#e5484d;background:#2b1518;color:#ffd5d6;}
+      #quick-switcher{position:fixed;top:76px;left:50%;transform:translateX(-50%);z-index:999;width:min(460px,90vw);padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--surface);}
+      #qs-input{width:100%;padding:6px 10px;border-radius:6px;border:1px solid var(--border);background:var(--bg);color:var(--fg);font-size:13px;}
+    </style>
     <div id="perm-bar" hidden style="display:flex;align-items:center;gap:8px;padding:4px 12px;font-size:12px;background:var(--surface);border-top:1px solid var(--border);">
       <span id="perm-text" style="flex:1;color:var(--fg);"></span>
       <button type="button" id="perm-allow" style="padding:2px 10px;border:1px solid var(--accent);border-radius:4px;background:var(--accent);color:var(--accent-fg);cursor:pointer;">Allow</button>
       <button type="button" id="perm-deny" style="padding:2px 10px;border:1px solid var(--border);border-radius:4px;background:var(--bg);color:var(--fg);cursor:pointer;">Deny</button>
+    </div>
+    <div id="dl-toast" hidden title="Click to open Downloads (Ctrl+J)">
+      <div style="flex:1;overflow:hidden;">
+        <div id="dl-toast-title" style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>
+        <div id="dl-toast-msg" style="opacity:0.85;font-size:11px;"></div>
+      </div>
+      <span style="font-size:11px;opacity:0.75;">Ctrl+J</span>
+    </div>
+    <div id="quick-switcher" hidden>
+      <input id="qs-input" type="text" placeholder="Quick jump to tab or URL (Esc to close)..." autocomplete="off" />
     </div>
   </header>
   <script>/*__SCRIPT__*/</script>

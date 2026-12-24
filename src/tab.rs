@@ -32,6 +32,8 @@ pub struct Tab {
     pub sleeping_pending: bool,
     pub blocked_count: u32,
     pub is_private: bool,
+    pub pinned: bool,
+    pub group: Option<String>,
     pub view: Option<WebView>,
 }
 
@@ -56,6 +58,8 @@ impl Tab {
             sleeping_pending: false,
             blocked_count: 0,
             is_private: false,
+            pinned: false,
+            group: None,
             view,
         }
     }

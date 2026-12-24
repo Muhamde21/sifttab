@@ -430,6 +430,7 @@ impl App {
                     else if (e.ctrlKey && e.shiftKey && e.key === "Tab") action = "prev_tab";
                     else if (e.ctrlKey && e.key.toLowerCase() === "l") action = "focus_address";
                     else if (e.ctrlKey && e.key.toLowerCase() === "j") action = "downloads";
+                    else if (e.ctrlKey && e.key.toLowerCase() === "k") action = "quick_switcher";
                     else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "n") action = "new_private_tab";
                     else if (e.key === "F5" || (e.ctrlKey && e.key.toLowerCase() === "r")) action = "reload";
                     else if (e.altKey && e.key === "ArrowLeft") action = "back";
@@ -491,6 +492,12 @@ impl App {
                         render_about_html().into_bytes()
                     } else if uri.contains("extensions") {
                         render_extensions_html(c.settings.extensions_enabled).into_bytes()
+                    } else if uri.contains("reading-list") {
+                        render_reading_list_html(&resolve_data_root().join("reading_list.json"))
+                            .into_bytes()
+                    } else if uri.contains("reader") {
+                        let target = uri.split("?url=").nth(1).unwrap_or("");
+                        render_reader_html(target).into_bytes()
                     } else {
                         b"<h1>Lite</h1><p>Unknown internal page.</p>".to_vec()
                     }
@@ -573,6 +580,61 @@ impl App {
             UiToRust::PermissionDecision { id, allow } => {
                 webview2_ext::complete_permission_deferral(id, allow);
             }
+            UiToRust::PanicTrim => {
+                self.panic_trim_background_tabs();
+            }
+            UiToRust::TogglePinTab { id } => {
+                if let Some(tab) = self.tab_manager.get_mut(id) {
+                    tab.pinned = !tab.pinned;
+                    tab.no_sleep = tab.pinned;
+                    self.session_dirty = true;
+                    self.sync_ui();
+                }
+            }
+            UiToRust::ToggleReadingList => {
+                if let Some(active) = self.tab_manager.active() {
+                    let rl_path = resolve_data_root().join("reading_list.json");
+                    let mut items = storage::load_reading_list(&rl_path);
+                    let added = storage::add_or_remove_reading_list(
+                        &rl_path,
+                        &mut items,
+                        &active.url,
+                        &active.title,
+                    );
+                    self.emit_download_toast(
+                        "started",
+                        &active.title,
+                        if added {
+                            "Saved to Reading List"
+                        } else {
+                            "Removed from Reading List"
+                        },
+                    );
+                }
+            }
+            UiToRust::OpenDownloads => {
+                let _ = self.create_tab(Some(String::from("lite://downloads")), true);
+            }
+            UiToRust::PrintToPdf => {
+                if let Some(active) = self.tab_manager.active() {
+                    if let Some(ref view) = active.view {
+                        let safe = crate::downloader::state::sanitize_filename(&active.title);
+                        let pdf_name = if safe.ends_with(".pdf") {
+                            safe
+                        } else {
+                            format!("{safe}.pdf")
+                        };
+                        let out = resolve_downloads_dir().join(&pdf_name);
+                        if webview2_ext::print_page_to_pdf(view, &out) {
+                            self.emit_download_toast(
+                                "started",
+                                &pdf_name,
+                                "Saving page as PDF to Downloads...",
+                            );
+                        }
+                    }
+                }
+            }
             UiToRust::CloseTab { id } => {
                 self.close_tab_or_reopen(id);
             }
@@ -591,7 +653,14 @@ impl App {
                 }
             }
             UiToRust::Navigate { input } => {
-                let url = normalize_address_input_with_engine(&input, &self.settings.search_engine);
+                let mut url =
+                    normalize_address_input_with_engine(&input, &self.settings.search_engine);
+                if self.settings.https_only {
+                    url = storage::upgrade_to_https(&url);
+                }
+                if self.settings.strip_tracking_params {
+                    url = storage::strip_tracking_params(&url);
+                }
                 if let Some(active) = self
                     .tab_manager
                     .active_id
@@ -777,6 +846,13 @@ impl App {
                     }
                     "new_private_tab" => {
                         let _ = self.create_private_tab(None, true);
+                    }
+                    "quick_switcher" => {
+                        if let Ok(p) = serde_json::to_string(&RustToUi::ToggleQuickSwitcher) {
+                            let _ = self
+                                .chrome_view
+                                .evaluate_script(&format!("window.__onRustMessage({p});"));
+                        }
                     }
                     "reload" => self.handle_ui_message(UiToRust::Reload),
                     "back" => self.handle_ui_message(UiToRust::Back),
@@ -1563,6 +1639,28 @@ impl App {
                             "Intercepted download #{dl_id} from tab {tab_id}: {}",
                             crate::storage::sanitize_history_url(&url)
                         );
+                        let fname = url
+                            .rsplit('/')
+                            .next()
+                            .unwrap_or("download")
+                            .split('?')
+                            .next()
+                            .unwrap_or("download");
+                        self.emit_download_toast("started", fname, "Download started (Ctrl+J)");
+                        self.sync_ui();
+                    }
+                    Err(reason) if reason.starts_with("Blocked ") => {
+                        // Keep cancelled in WebView2 so the dangerous file NEVER downloads!
+                        webview2_ext::complete_download_deferral(deferral_id, true);
+                        let fname = url
+                            .rsplit('/')
+                            .next()
+                            .unwrap_or("file")
+                            .split('?')
+                            .next()
+                            .unwrap_or("file");
+                        log::warn!("AV/Safety blocked download: {reason}");
+                        self.emit_download_toast("blocked", fname, &reason);
                         self.sync_ui();
                     }
                     Err(reason) => {
@@ -1579,6 +1677,50 @@ impl App {
                 webview2_ext::complete_download_deferral(deferral_id, false);
             }
         }
+    }
+
+    fn emit_download_toast(&self, kind: &str, file_name: &str, message: &str) {
+        let msg = RustToUi::DownloadToast {
+            kind: kind.to_string(),
+            file_name: file_name.to_string(),
+            message: message.to_string(),
+        };
+        if let Ok(payload) = serde_json::to_string(&msg) {
+            let _ = self
+                .chrome_view
+                .evaluate_script(&format!("window.__onRustMessage({payload});"));
+        }
+    }
+
+    fn panic_trim_background_tabs(&mut self) {
+        let active_id = self.tab_manager.active_id;
+        let ids_to_sleep: Vec<u32> = self
+            .tab_manager
+            .tabs
+            .iter()
+            .filter(|t| {
+                Some(t.id) != active_id
+                    && !t.no_sleep
+                    && t.state != TabState::Sleeping
+                    && !self.download_manager.is_tab_active_download(t.id)
+            })
+            .map(|t| t.id)
+            .collect();
+        let count = ids_to_sleep.len();
+        for id in ids_to_sleep {
+            if let Some(tab) = self.tab_manager.get_mut(id) {
+                tab.view = None;
+                tab.state = TabState::Sleeping;
+                tab.waking = false;
+                tab.prewaking = false;
+            }
+        }
+        self.emit_download_toast(
+            "started",
+            "RAM Freed",
+            &format!("Slept {count} background tab(s)."),
+        );
+        self.sync_ui();
     }
 
     pub fn handle_permission_requested(
@@ -1901,7 +2043,8 @@ impl App {
                 favicon: t.favicon.clone(),
                 scroll_x: t.scroll_x,
                 scroll_y: t.scroll_y,
-                pinned: false,
+                pinned: t.pinned,
+                group: t.group.clone(),
             })
             .collect();
 
@@ -2073,6 +2216,41 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+fn render_reading_list_html(path: &Path) -> String {
+    let items = storage::load_reading_list(path);
+    let mut rows = String::new();
+    for item in items.iter().rev() {
+        rows.push_str(&format!(
+            "<div style='padding:10px 0;border-bottom:1px solid #2a2e36;'>\
+            <a href='{}' style='color:#12a594;text-decoration:none;font-weight:600;'>{}</a>\
+            <div style='font-size:12px;color:#9aa0ab;'>{}</div></div>",
+            escape_html(&item.url),
+            escape_html(&item.title),
+            escape_html(&item.url)
+        ));
+    }
+    if rows.is_empty() {
+        rows = String::from("<p style='color:#9aa0ab;'>Reading list is empty. Save pages from the toolbar or Settings.</p>");
+    }
+    format!(
+        "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Reading List — Lite</title>\
+        <style>body{{font-family:system-ui,'Segoe UI',sans-serif;padding:24px;background:#14161a;color:#f2f4f8;max-width:760px;margin:auto;}}</style></head>\
+        <body><h2>Reading List</h2>{rows}</body></html>"
+    )
+}
+
+fn render_reader_html(encoded_url: &str) -> String {
+    let clean = escape_html(encoded_url);
+    format!(
+        "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Reader Mode — Lite</title>\
+        <style>body{{font-family:Georgia,system-ui,serif;padding:36px 24px;background:#181a1f;color:#e6e8ec;max-width:680px;margin:auto;line-height:1.75;}}\
+        a{{color:#12a594;}}</style></head>\
+        <body><h2>Lightweight Reader Mode</h2>\
+        <p style='color:#9aa0ab;'>Target page: <a href='{clean}'>{clean}</a></p>\
+        <p>Open any article and use <b>lite://reader</b> to read distraction-free with minimal script and memory overhead.</p></body></html>"
+    )
+}
+
 fn render_extensions_html(enabled: bool) -> String {
     let ext_dir = resolve_extensions_dir();
     let _ = std::fs::create_dir_all(&ext_dir);
@@ -2134,7 +2312,7 @@ button{{padding:8px 16px;border:none;border-radius:6px;background:#12a594;color:
 button.sec{{background:#3d4048;color:#f2f4f8;}}
 </style></head><body>
 <h2>Lite Browser Settings</h2>
-<div class='card'><b>Live Stats:</b> {open_tabs} open tabs | Private WS: {last_pws:.1} MB | <a href='lite://extensions' style='color:#12a594;text-decoration:none;'>Extensions</a> &middot; <a href='lite://about' style='color:#12a594;text-decoration:none;'>About &amp; Licenses</a></div>
+<div class='card'><b>Live Stats:</b> {open_tabs} open tabs | Private WS: {last_pws:.1} MB | <a href='lite://reading-list' style='color:#12a594;text-decoration:none;'>Reading List</a> &middot; <a href='lite://extensions' style='color:#12a594;text-decoration:none;'>Extensions</a> &middot; <a href='lite://about' style='color:#12a594;text-decoration:none;'>About &amp; Licenses</a></div>
 <div class='card'>
   <h3>Memory &amp; Performance</h3>
   <label>Budget (MB) <input id='budget' type='number' value='{}'></label>
