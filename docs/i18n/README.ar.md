@@ -43,6 +43,46 @@ cargo build --release
 .\target\release\lite-browser.exe
 ```
 
+## التنزيل والبناء على Linux
+
+> **ملاحظة صريحة:** نسخة Linux مبنية فوق **WebKitGTK 4.1** عبر GitHub Actions (`ubuntu-latest`)، و**لم يتم فحصها أو تجربتها على نظام Linux حقيقي بعد** (المتوفر حالياً هو دعم البناء فقط). ميزات WebView2 الخاصة بويندوز (`TrySuspend`، `PrintToPdf`، وإضافات Chromium) غير متوفرة على Linux حالياً.
+
+**Ubuntu / Debian / Mint / Pop!_OS:**
+```bash
+sudo apt update && sudo apt install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev pkg-config git
+git clone https://github.com/Muhamde21/lite-browser.git && cd lite-browser
+cargo build --release && ./target/release/lite-browser
+```
+
+**Fedora / Nobara:**
+```bash
+sudo dnf install -y webkit2gtk4.1-devel gtk3-devel libappindicator-gtk3-devel librsvg2-devel pkg-config git
+git clone https://github.com/Muhamde21/lite-browser.git && cd lite-browser
+cargo build --release && ./target/release/lite-browser
+```
+
+**Arch Linux / Manjaro / EndeavourOS:**
+```bash
+sudo pacman -S --needed webkit2gtk-4.1 gtk3 libayatana-appindicator librsvg pkgconf git
+git clone https://github.com/Muhamde21/lite-browser.git && cd lite-browser
+cargo build --release && ./target/release/lite-browser
+```
+
+**openSUSE:**
+```bash
+sudo zypper install -y webkit2gtk3-devel gtk3-devel libayatana-appindicator3-devel librsvg-devel pkg-config git
+git clone https://github.com/Muhamde21/lite-browser.git && cd lite-browser
+cargo build --release && ./target/release/lite-browser
+```
+
+**تنزيل النسخة الجاهزة (GitHub Releases):**
+```bash
+mkdir -p ~/.local/bin
+curl -L "https://github.com/Muhamde21/lite-browser/releases/latest/download/lite-browser-linux-x86_64" -o ~/.local/bin/lite-browser
+chmod +x ~/.local/bin/lite-browser
+~/.local/bin/lite-browser
+```
+
 ## الإسنادات والترخيص
 - مرخّص بترخيص مزدوج: **`MIT OR Apache-2.0`** (`LICENSE-MIT` و`LICENSE-APACHE`).
 - مشروع مستقل وغير تابع لـ **Microsoft** أو **DuckDuckGo**.

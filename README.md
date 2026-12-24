@@ -76,7 +76,39 @@ cargo build --release
 
 ### Linux (Ubuntu / Debian / Mint / Fedora / Arch / openSUSE)
 
-See the full multi-distro guide: [docs/linux-install.md](docs/linux-install.md)
+> **Status notice:** The Linux version targets **WebKitGTK 4.1** via GitHub Actions (`ubuntu-latest`). **It has NOT been tested on a real Linux system yet** — only automated build support is configured so far. Windows-only WebView2 features (`TrySuspend`, `PrintToPdf`, and Chromium extensions) are not yet available on Linux.
+
+#### 1. Install dependencies & build from source by distro
+
+**Ubuntu / Debian / Linux Mint / Pop!_OS:**
+```bash
+sudo apt update && sudo apt install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev pkg-config git
+git clone https://github.com/Muhamde21/lite-browser.git && cd lite-browser
+cargo build --release && ./target/release/lite-browser
+```
+
+**Fedora / Nobara:**
+```bash
+sudo dnf install -y webkit2gtk4.1-devel gtk3-devel libappindicator-gtk3-devel librsvg2-devel pkg-config git
+git clone https://github.com/Muhamde21/lite-browser.git && cd lite-browser
+cargo build --release && ./target/release/lite-browser
+```
+
+**Arch Linux / Manjaro / EndeavourOS:**
+```bash
+sudo pacman -S --needed webkit2gtk-4.1 gtk3 libayatana-appindicator librsvg pkgconf git
+git clone https://github.com/Muhamde21/lite-browser.git && cd lite-browser
+cargo build --release && ./target/release/lite-browser
+```
+
+**openSUSE Tumbleweed / Leap:**
+```bash
+sudo zypper install -y webkit2gtk3-devel gtk3-devel libayatana-appindicator3-devel librsvg-devel pkg-config git
+git clone https://github.com/Muhamde21/lite-browser.git && cd lite-browser
+cargo build --release && ./target/release/lite-browser
+```
+
+#### 2. Download prebuilt Linux binary from GitHub Releases
 
 ```bash
 mkdir -p ~/.local/bin
@@ -84,6 +116,8 @@ curl -L "https://github.com/Muhamde21/lite-browser/releases/latest/download/lite
 chmod +x ~/.local/bin/lite-browser
 ~/.local/bin/lite-browser
 ```
+
+See also: [docs/linux-install.md](docs/linux-install.md)
 
 ---
 
