@@ -20,6 +20,7 @@ AllowNoIcons=yes
 PrivilegesRequired=lowest
 OutputDir=..\dist
 OutputBaseFilename=SiftTab-Setup
+SetupIconFile=..\assets\sifttab.ico
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
