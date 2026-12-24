@@ -16,6 +16,8 @@ pub enum UiToRust {
     ToggleReadingList,
     OpenDownloads,
     PrintToPdf,
+    DismissUpdate { version: String },
+    OpenUpdateUrl { url: String },
     CloseTab { id: u32 },
     SwitchTab { id: u32 },
     SwitchTabNumber { num: u8 },
@@ -118,6 +120,10 @@ pub enum RustToUi {
         kind: String,
         file_name: String,
         message: String,
+    },
+    UpdateAvailable {
+        version: String,
+        url: String,
     },
     ToggleQuickSwitcher,
 }

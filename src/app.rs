@@ -81,6 +81,10 @@ pub enum UserEvent {
         origin: String,
         kind: String,
     },
+    UpdateFound {
+        version: String,
+        url: String,
+    },
 }
 
 pub struct BenchDownloadState {
@@ -614,6 +618,15 @@ impl App {
             }
             UiToRust::OpenDownloads => {
                 let _ = self.create_tab(Some(String::from("lite://downloads")), true);
+            }
+            UiToRust::DismissUpdate { version } => {
+                self.settings.skipped_update_version = Some(version);
+                self.settings.save(&self.settings_path);
+            }
+            UiToRust::OpenUpdateUrl { url } => {
+                if url.starts_with("https://github.com/") {
+                    let _ = self.create_tab(Some(url), true);
+                }
             }
             UiToRust::PrintToPdf => {
                 if let Some(active) = self.tab_manager.active() {
@@ -1721,6 +1734,18 @@ impl App {
             &format!("Slept {count} background tab(s)."),
         );
         self.sync_ui();
+    }
+
+    pub fn handle_update_found(&mut self, version: String, url: String) {
+        if self.settings.skipped_update_version.as_deref() == Some(version.as_str()) {
+            return;
+        }
+        let msg = RustToUi::UpdateAvailable { version, url };
+        if let Ok(payload) = serde_json::to_string(&msg) {
+            let _ = self
+                .chrome_view
+                .evaluate_script(&format!("window.__onRustMessage({payload});"));
+        }
     }
 
     pub fn handle_permission_requested(

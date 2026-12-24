@@ -11,6 +11,7 @@ mod snapshot;
 mod storage;
 mod tab;
 mod tab_manager;
+mod updater;
 mod webview2_ext;
 
 use std::fs::{self, OpenOptions};
@@ -83,6 +84,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
     app.apply_cli_args();
+    if app.settings.update_check_enabled {
+        let upd_proxy = event_loop.create_proxy();
+        updater::spawn_startup_check(env!("CARGO_PKG_VERSION"), move |info| {
+            let _ = upd_proxy.send_event(UserEvent::UpdateFound {
+                version: info.version,
+                url: info.html_url,
+            });
+        });
+    }
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -179,6 +189,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     kind,
                 } => {
                     app.handle_permission_requested(id, tab_id, origin, kind);
+                }
+                UserEvent::UpdateFound { version, url } => {
+                    app.handle_update_found(version, url);
                 }
             },
             _ => {}

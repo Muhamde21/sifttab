@@ -31,6 +31,8 @@ pub struct Settings {
     pub strip_tracking_params: bool,
     pub https_only: bool,
     pub auto_cache_cap_mb: u64,
+    pub update_check_enabled: bool,
+    pub skipped_update_version: Option<String>,
 }
 
 impl Default for Settings {
@@ -63,6 +65,8 @@ impl Default for Settings {
             strip_tracking_params: true,
             https_only: true,
             auto_cache_cap_mb: 150,
+            update_check_enabled: true,
+            skipped_update_version: None,
         }
     }
 }

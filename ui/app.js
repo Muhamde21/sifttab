@@ -13,6 +13,11 @@
   const dlToastMsg = document.getElementById("dl-toast-msg");
   const quickSwitcher = document.getElementById("quick-switcher");
   const qsInput = document.getElementById("qs-input");
+  const updatePill = document.getElementById("update-pill");
+  const updateText = document.getElementById("update-text");
+  const updateOpen = document.getElementById("update-open");
+  const updateSkip = document.getElementById("update-skip");
+  let latestUpdate = null;
   let dlToastTimer = null;
   let activePermId = null;
   const backBtn = document.getElementById("back-btn");
@@ -252,8 +257,21 @@
     } else if (msg.type === "toggle_quick_switcher") {
       quickSwitcher.hidden = !quickSwitcher.hidden;
       if (!quickSwitcher.hidden) { qsInput.value = ""; qsInput.focus(); }
+    } else if (msg.type === "update_available") {
+      latestUpdate = { version: msg.version, url: msg.url };
+      updateText.textContent = "New version " + msg.version + " available";
+      updatePill.hidden = false;
     }
   };
+
+  if (updateOpen) updateOpen.addEventListener("click", () => {
+    if (latestUpdate && latestUpdate.url) send({ type: "open_update_url", url: latestUpdate.url });
+    updatePill.hidden = true;
+  });
+  if (updateSkip) updateSkip.addEventListener("click", () => {
+    if (latestUpdate && latestUpdate.version) send({ type: "dismiss_update", version: latestUpdate.version });
+    updatePill.hidden = true;
+  });
 
   newTabBtn.addEventListener("click", () => send({ type: "new_tab", url: null }));
   if (privateTabBtn) privateTabBtn.addEventListener("click", () => send({ type: "new_private_tab", url: null }));
