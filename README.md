@@ -9,47 +9,55 @@
   <img src="https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-2ee6c5?style=flat-square" alt="License" />
 </p>
 
-**Lite Browser** متصفح ويب مفتوح المصدر وخفيف الرام لنظام ويندوز، مبني بلغة **Rust** (`wry` + `tao`) فوق **WebView2**، مصمم لإبقاء استهلاك الذاكرة تحت **500 MB** مع 20 تبويباً مفتوحاً عبر إدارة تبويبات من 3 مستويات (`Live` / `Suspended` / `Sleeping`).
+<p align="center">
+  <b>English</b> ·
+  <a href="docs/i18n/README.ar.md">العربية</a> ·
+  <a href="docs/i18n/README.es.md">Español</a> ·
+  <a href="docs/i18n/README.fr.md">Français</a> ·
+  <a href="docs/i18n/README.de.md">Deutsch</a> ·
+  <a href="docs/i18n/README.zh.md">中文</a> ·
+  <a href="docs/i18n/README.ja.md">日本語</a> ·
+  <a href="docs/i18n/README.ru.md">Русский</a> ·
+  <a href="docs/i18n/README.pt.md">Português</a> ·
+  <a href="docs/i18n/README.tr.md">Türkçe</a>
+</p>
+
+**Lite Browser** is an open-source, ultra-light Windows web browser built with **Rust** (`wry` + `tao`) on top of **WebView2**, designed to keep memory usage under **500 MB** with 20 open tabs using 3-tier tab lifecycle management (`Live` / `Suspended` / `Sleeping`).
 
 ---
 
-## الميزات الرئيسية
+## Key Features
 
-- **إدارة رام ذكية (3 مستويات):** `Live` / `Suspended` (`TrySuspend`) / `Sleeping` (إزالة WebView بالكامل) + زر **تحرير الرام الفوري** (`Panic Trim`) ومراقب `Private Working Set`.
-- **مانع إعلانات مدمج:** `adblock-rust` بقوائم **EasyList** و**EasyPrivacy** + قائمة بيضاء.
-- **مدير تنزيلات متوازي بالأجزاء (`Ctrl+J` / `lite://downloads`):** 4–8 اتصالات متزامنة مع استئناف `.lite-part` والتحقق بـ `SHA-256` وإشعار عائم في الزاوية.
-- **حماية مزدوجة للتنزيلات:** حظر مسبق للامتدادات الخطرة/المزدوجة ومحارف `BiDi` قبل كتابة أي بايت + فحص حقيقي بـ **Windows Defender (`MpCmdRun.exe`)** يحذف أي تهديد تلقائياً.
-- **خصوصية وأمان يومي:** تبويبات خاصة (`Ctrl+Shift+N`)، شريط أذونات (`PermissionRequested`)، ترقية `HTTPS-Only`، إزالة معلمات التتبع (`utm_*`, `fbclid`, `gclid`)، و`CSP` صارمة.
-- **إنتاجية خفيفة:** بحث/انتقال سريع (`Ctrl+K`)، حفظ الصفحة كـ `PDF`، قائمة قراءة (`lite://reading-list`)، وضع قراءة خفيف (`lite://reader`)، استيراد إضافات Chromium/Edge غير المضغوطة (`lite://extensions`)، وتثبيت التبويبات (`Pinned`).
-- **تحديثات هادئة:** فحص GitHub Releases مرة واحدة عند الإقلاع مع شريط صغير قابل للتجاهل (لا يرسل أي بيانات مستخدم).
+- **3-Tier RAM Management:** `Live` / `Suspended` (`TrySuspend`) / `Sleeping` (drops the WebView completely), plus a one-click **Free RAM Now** button (`Panic Trim`) and `Private Working Set` monitoring.
+- **Built-in Adblock:** `adblock-rust` with **EasyList** & **EasyPrivacy** filter lists and per-site whitelist.
+- **Segmented Parallel Downloader (`Ctrl+J` / `lite://downloads`):** 4–8 parallel connections, atomic `.lite-part` resume, optional `SHA-256` verification, and a bottom-corner notification toast.
+- **Dual Download Security:** Pre-download static guard (blocks unsafe schemes, disguised double extensions like `.pdf.exe`, dangerous script types, and `BiDi/RTL` spoofing before writing any bytes) + **Windows Defender (`MpCmdRun.exe`)** post-download scan that deletes detected threats immediately.
+- **Daily Privacy & Security:** Private/InPrivate tabs (`Ctrl+Shift+N`), `PermissionRequested` prompt bar, `HTTPS-Only` upgrade, tracking-parameter stripping (`utm_*`, `fbclid`, `gclid`), and strict `CSP`.
+- **Lightweight Productivity:** Quick Switcher (`Ctrl+K`), native `Print to PDF`, Reading List (`lite://reading-list`), lightweight Reader Mode (`lite://reader`), unpacked Chromium/Edge extension loader (`lite://extensions`), and pinned tabs.
+- **Quiet Update Notifier:** Checks GitHub Releases once on startup (no user data/cookies sent) with a calm, dismissible corner pill.
 
 ---
 
-## التنزيل والتشغيل من GitHub عبر الأوامر (PowerShell)
+## Download & Run via CLI (PowerShell)
 
-### الطريقة 1: تنزيل ملف الإطلاق الجاهز مباشرة + التحقق من `SHA-256`
-
-*(استبدل `<USERNAME>/<REPO>` باسم حسابك والمستودع بعد النشر على GitHub)*
+### Option 1: Direct Release Binary + `SHA-256` Verification
 
 ```powershell
 $repo = "Muhamde21/lite-browser"
 $dir  = "$env:LOCALAPPDATA\Programs\LiteBrowser"
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 
-# تنزيل آخر نسخة exe وبصمة SHA-256
 Invoke-WebRequest "https://github.com/$repo/releases/latest/download/lite-browser.exe" -OutFile "$dir\lite-browser.exe"
 Invoke-WebRequest "https://github.com/$repo/releases/latest/download/lite-browser.exe.sha256" -OutFile "$dir\lite-browser.exe.sha256"
 
-# التحقق من سلامة الملف
 $expected = (Get-Content "$dir\lite-browser.exe.sha256").Split(" ")[0].Trim()
 $actual   = (Get-FileHash "$dir\lite-browser.exe" -Algorithm SHA256).Hash
 if ($expected -eq $actual) { Write-Host "SHA-256 OK" -ForegroundColor Green } else { throw "SHA-256 MISMATCH!" }
 
-# تشغيل المتصفح
 Start-Process "$dir\lite-browser.exe"
 ```
 
-### الطريقة 2: الاستنساخ والبناء من المصدر (Rust)
+### Option 2: Clone & Build from Source
 
 ```powershell
 git clone https://github.com/Muhamde21/lite-browser.git
@@ -60,7 +68,7 @@ cargo build --release
 .\target\release\lite-browser.exe
 ```
 
-### قياس الأداء (20 تبويباً)
+### 20-Tab RAM Benchmark
 
 ```powershell
 .\scripts\benchmark_20_tabs.ps1
@@ -68,87 +76,41 @@ cargo build --release
 
 ---
 
-## تصنيف ملفات المستودع
+## Repository Structure
 
 ```text
 .
-├── .github/workflows/
-│   ├── ci.yml                     # فحص clippy والاختبارات تلقائياً على Windows
-│   └── release.yml                # بناء lite-browser.exe ونشر Release + SHA-256 تلقائياً
-├── assets/
-│   ├── lite-icon.svg              # أيقونة التطبيق الأصلية (SVG)
-│   └── banner.svg                 # صورة العرض الرئيسية لـ README
+├── .github/workflows/       # CI checks (ci.yml) & automated Release builder (release.yml)
+├── assets/                  # Original SVG app icon (lite-icon.svg) & banner (banner.svg)
 ├── docs/
-│   ├── edge_comparison_and_progress_ar.md   # تقرير الإنجاز ومقارنة Edge (عربي)
-│   └── edge_comparison_and_progress_en.md   # Progress & Edge comparison report (English)
-├── scripts/
-│   └── benchmark_20_tabs.ps1      # سكربت قياس الرام مع 20 تبويباً
-├── src/
-│   ├── main.rs                    # نقطة الدخول، فحص WebView2، وبدء فحص التحديثات
-│   ├── app.rs                     # منطق المتصفح، الصفحات الداخلية lite://، والأحداث
-│   ├── tab.rs / tab_manager.rs    # إدارة التبويبات والحالات الثلاث والتثبيت
-│   ├── memory_monitor.rs          # مراقب Private Working Set وmemory_log.csv
-│   ├── webview2_ext.rs            # TrySuspend/Resume، الأذونات، Adblock، PDF، والتنزيلات
-│   ├── adblock.rs                 # محرك adblock-rust وإدارة القوائم
-│   ├── session.rs / snapshot.rs   # حفظ واستعادة الجلسة الذرّي
-│   ├── storage.rs                 # السجل، الإشارات، قائمة القراءة، وتنظيف الروابط
-│   ├── settings.rs / ipc.rs       # الإعدادات وقنوات IPC المعزولة
-│   ├── updater.rs                 # فحص التحديثات الهادئ من GitHub Releases
-│   └── downloader/
-│       ├── mod.rs                 # إدارة طابور التنزيلات وحدود الاتصالات
-│       ├── segment.rs             # خوارزمية التقسيم وإعادة التقسيم الديناميكي
-│       ├── state.rs               # حالة .lite-part وتعقيم أسماء الملفات وSHA-256
-│       ├── worker.rs              # التحميل المتوازي وإعادة المحاولة وفحص Defender
-│       └── safety.rs              # حارس ما قبل التنزيل وMpCmdRun.exe
-├── ui/
-│   ├── index.html                 # هيكل الواجهة، أيقونات SVG، الشريط، وإشعار الزاوية
-│   ├── tokens.css / style.css     # متغيرات الألوان والوضع الفاتح/الداكن
-│   ├── app.js                     # منطق الواجهة التزايدي والاختصارات (Ctrl+J / Ctrl+K)
-│   ├── newtab.html                # صفحة التبويب الجديد المحلية
-│   └── downloads.html             # لوحة إدارة التنزيلات (lite://downloads)
-├── Cargo.toml / Cargo.lock        # إعدادات المشروع والاعتماديات
-├── LICENSE-MIT / LICENSE-APACHE   # الترخيص المزدوج MIT OR Apache-2.0
-├── THIRD_PARTY_LICENSES.md        # إسنادات الـ 194 مكتبة طرف ثالث
-├── CONTRIBUTING.md                # دليل المساهمة والإصدارات
-├── SECURITY.md                    # سياسة الأمان والحماية
-└── CHANGELOG.md                   # سجل التغييرات
+│   ├── i18n/                # Translated README files (AR, ES, FR, DE, ZH, JA, RU, PT, TR)
+│   ├── edge_comparison_and_progress_ar.md
+│   └── edge_comparison_and_progress_en.md
+├── scripts/                 # 20-tab benchmark script
+├── src/                     # Rust core (app, tabs, adblock, memory_monitor, updater, downloader/)
+├── ui/                      # Zero-framework HTML/CSS/JS chrome & lite://downloads
+├── LICENSE-MIT              # MIT License
+├── LICENSE-APACHE           # Apache-2.0 License
+├── THIRD_PARTY_LICENSES.md  # Full attribution for all 194 Windows Rust dependencies
+├── CONTRIBUTING.md          # Contribution & release guide
+├── SECURITY.md              # Security architecture & reporting
+└── CHANGELOG.md             # Release notes
 ```
 
 ---
 
-## نشر المشروع وإصدار التحديثات على GitHub
+## Attributions & Disclaimers
 
-```powershell
-# 1. حدّث السطر GITHUB_REPO في src/updater.rs إلى "USERNAME/REPO"
-# 2. اربط المستودع وادفع الكود
-git remote add origin https://github.com/Muhamde21/lite-browser.git
-git push -u origin master
+- **Independence & Trademarks:** Lite Browser is an independent project and is **not** affiliated with, sponsored by, or endorsed by **Microsoft** or **DuckDuckGo**. All names and trademarks belong to their respective owners.
+- **DuckDuckGo:** Default search provider (referenced in text only; no logo used). Results come from [DuckDuckGo](https://duckduckgo.com/).
+- **Microsoft Edge WebView2 Runtime:** Lite uses Microsoft's WebView2 Runtime at runtime and does **not** bundle it in this repository. Official redistribution guide: [learn.microsoft.com/.../webview2/how-to/distribute](https://learn.microsoft.com/en-us/microsoft-edge/webview2/how-to/distribute) · Privacy docs: [data-and-privacy](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/data-and-privacy) · Download & license terms: [developer.microsoft.com/microsoft-edge/webview2](https://developer.microsoft.com/microsoft-edge/webview2/).
+- **Filter Lists (EasyList & EasyPrivacy):** Authored by **The EasyList authors** ([easylist.to](https://easylist.to/)), dual-licensed under `GPL-3.0-or-later` or `CC BY-SA 3.0`, loaded unmodified.
+- **Craft Anything:** Engine dual-licensed under `MIT` or `Apache-2.0` (ArtCraft branding is excluded and not used).
+- **Third-Party Libraries:** See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) or open `lite://about` inside the browser.
 
-# 3. انشر أول إصدار (سيبني GitHub Actions ملف exe وينشره تلقائياً)
-git tag v0.1.0
-git push origin v0.1.0
-```
+## Privacy
 
----
-
-## الإسنادات والإخلاء (Attributions & Disclaimers)
-
-- **الاستقلالية والعلامات التجارية:** هذا المشروع مستقل تماماً، وغير تابع لـ **Microsoft** أو **DuckDuckGo** ولا مدعوم أو برعاية منهما. جميع الأسماء والعلامات التجارية مملوكة لأصحابها.
-- **DuckDuckGo:** محرك البحث الافتراضي يُشار إليه نصياً فقط دون استخدام شعاره. نتائج البحث مصدرها [DuckDuckGo](https://duckduckgo.com/).
-- **Microsoft Edge WebView2 Runtime:** يعتمد المتصفح على **WebView2 Runtime** من مايكروسوفت في وقت التشغيل ولا يتضمنه داخل هذا المستودع. أي مثبّت مستقبلي يجب أن يستخدم الـ Bootstrapper الرسمي أو الطرق المسموح بها في شروط إعادة التوزيع:
-  - دليل التوزيع الرسمي: https://learn.microsoft.com/en-us/microsoft-edge/webview2/how-to/distribute
-  - بيانات وخصوصية WebView2: https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/data-and-privacy
-  - صفحة تنزيل WebView2 (تعرض شروط الترخيص القانونية): https://developer.microsoft.com/microsoft-edge/webview2/
-- **قوائم الحظر (EasyList وEasyPrivacy):** من إعداد **The EasyList authors** ([easylist.to](https://easylist.to/)). مرخّصة بترخيص مزدوج: `GPL-3.0-or-later` أو `CC BY-SA 3.0` (أو أي إصدار أحدث)، وتُحمّل دون تعديل.
-- **Craft Anything:** المحرك مفتوح المصدر بترخيص مزدوج `MIT` أو `Apache-2.0` (العلامة التجارية ArtCraft مستثناة وغير مستخدمة في المشروع).
-- **مكتبات الطرف الثالث:** القائمة الكاملة لجميع الـ `194` اعتماداً وتراخيصها في [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) وداخل المتصفح في صفحة `lite://about`.
-
----
-
-## الخصوصية (Privacy)
-
-- **ما يخزّنه المتصفح محلياً:** بيانات الجلسة (`session.json`)، الإعدادات (`settings.json`)، السجل والإشارات المرجعية وقائمة القراءة، ذاكرة `adblock` (`engine.dat`)، حالة التنزيلات المؤقتة (`*.lite-part` بدون كوكيز)، وملفات تعريف WebView2 داخل `%LOCALAPPDATA%\LiteBrowser\UserData`. لا يحفظ المتصفح الكوكيز أو كلمات المرور داخل ملفات السجل أو التنزيل.
-- **ما يُرسل إلى DuckDuckGo:** عند البحث من شريط العنوان أو صفحة `lite://newtab` يُرسل نص الاستعلام فقط عبر `https://duckduckgo.com/?q=...` وفق سياسة خصوصية DuckDuckGo.
-- **ما يُرسل إلى مايكروسوفت:** يعالج `WebView2 Runtime` التابع لمايكروسوفت عرض الصفحات وتحديثات Runtime وبيانات التشخيص الافتراضية وفق [وثائق خصوصية WebView2](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/data-and-privacy).
-- **التحديثات:** يرسل طلب `GET` واحد فقط إلى GitHub Releases API عند الإقلاع بدون أي بيانات مستخدم أو تتبع (ويمكن تعطيله من الإعدادات).
-- **التنزيلات:** تُرسل طلبات `http`/`https` مباشرة إلى الخادم الهدف مع كوكيز النطاق في الذاكرة فقط عند الحاجة، دون خوادم وسيطة.
+- **Local Storage:** Session (`session.json`), settings (`settings.json`), history, bookmarks, reading list, adblock cache (`engine.dat`), download states (`*.lite-part` without cookies), and WebView2 profile live inside `%LOCALAPPDATA%\LiteBrowser\UserData`.
+- **DuckDuckGo:** Search queries are sent to `https://duckduckgo.com/?q=...` only when you search.
+- **Microsoft WebView2:** Page rendering, runtime updates, and default runtime diagnostics are handled by Microsoft's WebView2 Runtime per its privacy docs.
+- **Update Check:** Sends one anonymous `GET` request to GitHub Releases API on startup (can be disabled in `settings.json`).
