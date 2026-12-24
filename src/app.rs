@@ -148,6 +148,7 @@ pub struct App {
     pub cli_theme: Option<String>,
     pub dark_mode: bool,
     pub bench_dl: Option<BenchDownloadState>,
+    pub chrome_extra_h: u32,
 }
 
 impl App {
@@ -316,6 +317,7 @@ impl App {
             cli_theme: None,
             dark_mode: initial_dark,
             bench_dl: None,
+            chrome_extra_h: 0,
         };
 
         if !app.restore_session() {
@@ -567,6 +569,7 @@ impl App {
         webview2_ext::set_default_background(&view, self.dark_mode);
         webview2_ext::apply_webview_settings(&view);
         webview2_ext::attach_navigation_guard(&view);
+        webview2_ext::attach_accelerator_guard(&view, id, self.proxy.clone());
         webview2_ext::attach_permission_handler(&view, id, self.proxy.clone());
         webview2_ext::attach_audio_listener(&view, id, self.proxy.clone());
         webview2_ext::attach_adblock_filter(&view, id, self.adblocker.clone(), self.proxy.clone());
@@ -652,6 +655,10 @@ impl App {
                 self.tab_manager.tabs = reordered;
                 self.session_dirty = true;
                 self.sync_ui();
+            }
+            UiToRust::SetChromeExtraHeight { extra_h } => {
+                self.chrome_extra_h = extra_h.min(120);
+                self.resize();
             }
             UiToRust::PrintToPdf => {
                 if let Some(active) = self.tab_manager.active() {
@@ -2200,8 +2207,9 @@ impl App {
             .window
             .inner_size()
             .to_logical::<u32>(self.window.scale_factor());
-        let _ = self.chrome_view.set_bounds(chrome_rect(logical.width));
-        let content = content_rect(logical.width, logical.height);
+        let total_chrome = CHROME_HEIGHT + self.chrome_extra_h;
+        let _ = self.chrome_view.set_bounds(chrome_rect_h(logical.width, total_chrome));
+        let content = content_rect_h(logical.width, logical.height, total_chrome);
         for tab in &self.tab_manager.tabs {
             if let Some(view) = &tab.view {
                 let _ = view.set_bounds(content);
@@ -2280,19 +2288,27 @@ fn render_diagnostics_html(
     )
 }
 
-fn chrome_rect(width: u32) -> Rect {
+fn chrome_rect_h(width: u32, chrome_h: u32) -> Rect {
     Rect {
         position: Position::Logical(WryPos::new(0.0, 0.0)),
-        size: Size::Logical(WrySize::new(width.max(1) as f64, CHROME_HEIGHT as f64)),
+        size: Size::Logical(WrySize::new(width.max(1) as f64, chrome_h as f64)),
+    }
+}
+
+fn chrome_rect(width: u32) -> Rect {
+    chrome_rect_h(width, CHROME_HEIGHT)
+}
+
+fn content_rect_h(width: u32, height: u32, chrome_h: u32) -> Rect {
+    let content_h = height.saturating_sub(chrome_h).max(1);
+    Rect {
+        position: Position::Logical(WryPos::new(0.0, chrome_h as f64)),
+        size: Size::Logical(WrySize::new(width.max(1) as f64, content_h as f64)),
     }
 }
 
 fn content_rect(width: u32, height: u32) -> Rect {
-    let content_h = height.saturating_sub(CHROME_HEIGHT).max(1);
-    Rect {
-        position: Position::Logical(WryPos::new(0.0, CHROME_HEIGHT as f64)),
-        size: Size::Logical(WrySize::new(width.max(1) as f64, content_h as f64)),
-    }
+    content_rect_h(width, height, CHROME_HEIGHT)
 }
 
 fn resolve_data_root() -> PathBuf {

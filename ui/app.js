@@ -260,48 +260,72 @@
         "GPU: " + r.gpu_private_ws_mb + " MB | Renderers (" + r.renderer_count + "): " + r.renderers_private_ws_mb + " MB\n" +
         "Downloader (active " + (r.downloader_active || 0) + "): " + (r.downloader_pws_mb || 0) + " MB\n" +
         "Utility/Crashpad: " + r.utility_private_ws_mb + " MB | Processes: " + r.process_count;
-    } else if (msg.type === "set_theme" && msg.theme) {
+    function syncChromeHeight() {
+      let extra = 0;
+      if (permBar && !permBar.hidden) extra += 32;
+      if (dlToast && !dlToast.hidden) extra += 42;
+      if (quickSwitcher && !quickSwitcher.hidden) extra += 38;
+      if (updatePill && !updatePill.hidden) extra += 32;
+      send({ type: "set_chrome_extra_height", extra_h: extra });
+    }
+    if (msg.type === "set_theme" && msg.theme) {
       document.documentElement.dataset.theme = msg.theme;
     } else if (msg.type === "permission_prompt") {
       activePermId = msg.id;
       permText.textContent = (msg.origin || "This site") + " requests " + (msg.kind || "permission");
       permBar.hidden = false;
+      syncChromeHeight();
     } else if (msg.type === "download_toast") {
       dlToastTitle.textContent = msg.file_name || "Download";
       dlToastMsg.textContent = msg.message || "";
       dlToast.classList.toggle("blocked", msg.kind === "blocked" || msg.kind === "threat");
       dlToast.hidden = false;
+      syncChromeHeight();
       clearTimeout(dlToastTimer);
-      dlToastTimer = setTimeout(() => { dlToast.hidden = true; }, msg.kind === "blocked" ? 9000 : 5000);
+      dlToastTimer = setTimeout(() => { dlToast.hidden = true; syncChromeHeight(); }, msg.kind === "blocked" ? 9000 : 5000);
     } else if (msg.type === "toggle_quick_switcher") {
       quickSwitcher.hidden = !quickSwitcher.hidden;
+      syncChromeHeight();
       if (!quickSwitcher.hidden) { qsInput.value = ""; qsInput.focus(); }
     } else if (msg.type === "update_available") {
       latestUpdate = { version: msg.version, url: msg.url };
       updateText.textContent = "New version " + msg.version + " available";
       updatePill.hidden = false;
+      syncChromeHeight();
     }
   };
+
+  function syncChromeHeightOuter() {
+    let extra = 0;
+    if (permBar && !permBar.hidden) extra += 32;
+    if (dlToast && !dlToast.hidden) extra += 42;
+    if (quickSwitcher && !quickSwitcher.hidden) extra += 38;
+    if (updatePill && !updatePill.hidden) extra += 32;
+    send({ type: "set_chrome_extra_height", extra_h: extra });
+  }
 
   if (updateOpen) updateOpen.addEventListener("click", () => {
     if (latestUpdate && latestUpdate.url) send({ type: "open_update_url", url: latestUpdate.url });
     updatePill.hidden = true;
+    syncChromeHeightOuter();
   });
   if (updateSkip) updateSkip.addEventListener("click", () => {
     if (latestUpdate && latestUpdate.version) send({ type: "dismiss_update", version: latestUpdate.version });
     updatePill.hidden = true;
+    syncChromeHeightOuter();
   });
 
   newTabBtn.addEventListener("click", () => send({ type: "new_tab", url: null }));
   if (privateTabBtn) privateTabBtn.addEventListener("click", () => send({ type: "new_private_tab", url: null }));
   if (trimBtn) trimBtn.addEventListener("click", () => send({ type: "panic_trim" }));
   if (pdfBtn) pdfBtn.addEventListener("click", () => send({ type: "print_to_pdf" }));
-  if (dlToast) dlToast.addEventListener("click", () => { dlToast.hidden = true; send({ type: "open_downloads" }); });
+  if (dlToast) dlToast.addEventListener("click", () => { dlToast.hidden = true; syncChromeHeightOuter(); send({ type: "open_downloads" }); });
   if (qsInput) qsInput.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") quickSwitcher.hidden = true;
+    if (e.key === "Escape") { quickSwitcher.hidden = true; syncChromeHeightOuter(); }
     if (e.key === "Enter" && qsInput.value.trim()) {
       send({ type: "navigate", input: qsInput.value.trim() });
       quickSwitcher.hidden = true;
+      syncChromeHeightOuter();
     }
   });
   window.addEventListener("keydown", (e) => {
@@ -309,6 +333,7 @@
     if (e.ctrlKey && e.key.toLowerCase() === "k") {
       e.preventDefault();
       quickSwitcher.hidden = !quickSwitcher.hidden;
+      syncChromeHeightOuter();
       if (!quickSwitcher.hidden) { qsInput.value = ""; qsInput.focus(); }
     }
   });
@@ -316,11 +341,13 @@
     if (activePermId !== null) send({ type: "permission_decision", id: activePermId, allow: true });
     activePermId = null;
     permBar.hidden = true;
+    syncChromeHeightOuter();
   });
   if (permDeny) permDeny.addEventListener("click", () => {
     if (activePermId !== null) send({ type: "permission_decision", id: activePermId, allow: false });
     activePermId = null;
     permBar.hidden = true;
+    syncChromeHeightOuter();
   });
   backBtn.addEventListener("click", () => send({ type: "back" }));
   forwardBtn.addEventListener("click", () => send({ type: "forward" }));

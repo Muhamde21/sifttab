@@ -19,6 +19,7 @@ pub enum UiToRust {
     DismissUpdate { version: String },
     OpenUpdateUrl { url: String },
     ReorderTabs { ids: Vec<u32> },
+    SetChromeExtraHeight { extra_h: u32 },
     CloseTab { id: u32 },
     SwitchTab { id: u32 },
     SwitchTabNumber { num: u8 },

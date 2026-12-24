@@ -19,6 +19,8 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2_13, ICoreWebView2_19, ICoreWebView2_2, ICoreWebView2_3, ICoreWebView2_4,
     ICoreWebView2_8, COREWEBVIEW2_COLOR, COREWEBVIEW2_DOWNLOAD_STATE,
     COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED, COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED,
+    COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
+    COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
     COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
     COREWEBVIEW2_PERMISSION_KIND, COREWEBVIEW2_PERMISSION_KIND_CAMERA,
     COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ, COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION,
@@ -31,10 +33,10 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST,
 };
 use webview2_com::{
-    take_pwstr, DownloadStartingEventHandler, GetCookiesCompletedHandler,
-    IsDocumentPlayingAudioChangedEventHandler, NavigationStartingEventHandler,
-    PermissionRequestedEventHandler, StateChangedEventHandler, TrySuspendCompletedHandler,
-    WebResourceRequestedEventHandler,
+    take_pwstr, AcceleratorKeyPressedEventHandler, DownloadStartingEventHandler,
+    GetCookiesCompletedHandler, IsDocumentPlayingAudioChangedEventHandler,
+    NavigationStartingEventHandler, PermissionRequestedEventHandler, StateChangedEventHandler,
+    TrySuspendCompletedHandler, WebResourceRequestedEventHandler,
 };
 use windows_core::{w, Interface, HSTRING, PWSTR};
 use wry::{WebView, WebViewExtWindows};
@@ -706,6 +708,63 @@ pub fn print_page_to_pdf(view: &WebView, out_path: &Path) -> bool {
     unsafe { wv7.PrintToPdf(&path_h, None, &handler).is_ok() }
 }
 
+/// Intercepts WebView2 native accelerator keys (`Ctrl+J`, `Ctrl+K`, `Ctrl+Shift+N`) so WebView2's
+/// built-in downloads/shortcuts never hijack SiftTab's own UI.
+pub fn attach_accelerator_guard(view: &WebView, tab_id: u32, proxy: EventLoopProxy<UserEvent>) {
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetKeyState(n_virt_key: i32) -> i16;
+    }
+    let controller = view.controller();
+    let handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |_sender, args| {
+        let Some(args) = args.as_ref() else {
+            return Ok(());
+        };
+        let mut kind = COREWEBVIEW2_KEY_EVENT_KIND(0);
+        if unsafe { args.KeyEventKind(&mut kind) }.is_err() {
+            return Ok(());
+        }
+        if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
+            && kind != COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN
+        {
+            return Ok(());
+        }
+        let mut vk = 0u32;
+        if unsafe { args.VirtualKey(&mut vk) }.is_err() {
+            return Ok(());
+        }
+        let ctrl = unsafe { GetKeyState(0x11) } < 0;
+        let shift = unsafe { GetKeyState(0x10) } < 0;
+        if !ctrl {
+            return Ok(());
+        }
+        let action = match (vk, shift) {
+            (0x4A, false) => Some("downloads"),      // Ctrl+J
+            (0x4B, false) => Some("quick_switcher"), // Ctrl+K
+            (0x4E, true) => Some("new_private_tab"), // Ctrl+Shift+N
+            _ => None,
+        };
+        if let Some(act) = action {
+            unsafe {
+                let _ = args.SetHandled(true);
+            }
+            let _ = proxy.send_event(UserEvent::PageMessage {
+                tab_id,
+                sender_uri: String::from("lite://accel"),
+                msg: crate::ipc::PageToRust::Shortcut {
+                    action: String::from(act),
+                    num: None,
+                },
+            });
+        }
+        Ok(())
+    }));
+    let mut token = 0i64;
+    unsafe {
+        let _ = controller.add_AcceleratorKeyPressed(&handler, &mut token);
+    }
+}
+
 /// Resolves a deferred `PermissionRequested` prompt on the STA UI thread.
 pub fn complete_permission_deferral(perm_id: u64, allow: bool) {
     let pending = PENDING_PERMISSIONS.with(|m| m.borrow_mut().remove(&perm_id));
@@ -814,6 +873,13 @@ mod platform_linux {
     pub fn complete_permission_deferral(_perm_id: u64, _allow: bool) {}
 
     pub fn set_ram_saver_enabled(_enabled: bool) {}
+
+    pub fn attach_accelerator_guard(
+        _view: &WebView,
+        _tab_id: u32,
+        _proxy: EventLoopProxy<UserEvent>,
+    ) {
+    }
 }
 
 #[cfg(not(windows))]
