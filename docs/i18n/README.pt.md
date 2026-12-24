@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="../../assets/banner.svg" alt="SiftTab Banner" width="100%" />
+  <img src="../../assets/sifttab-banner.svg" alt="SiftTab Banner" width="100%" />
 </p>
 
 <p align="center">
