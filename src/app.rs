@@ -441,6 +441,8 @@ impl App {
                             &c.flags_snapshot,
                         )
                         .into_bytes()
+                    } else if uri.contains("about") {
+                        render_about_html().into_bytes()
                     } else {
                         b"<h1>Lite</h1><p>Unknown internal page.</p>".to_vec()
                     }
@@ -1918,11 +1920,11 @@ body{{font-family:'Segoe UI',sans-serif;padding:24px;background:#1e2024;color:#f
 h2{{margin-bottom:16px;}} .card{{background:#2b2d32;padding:16px;border-radius:10px;margin-bottom:16px;}}
 label{{display:flex;justify-content:space-between;align-items:center;margin:8px 0;font-size:14px;}}
 input,select{{background:#1e2024;color:#f2f4f8;border:1px solid #3d4048;border-radius:6px;padding:4px 8px;width:140px;}}
-button{{padding:8px 16px;border:none;border-radius:6px;background:#0067c0;color:#fff;cursor:pointer;margin-right:8px;}}
-button.sec{{background:#3d4048;}}
+button{{padding:8px 16px;border:none;border-radius:6px;background:#12a594;color:#0b1413;font-weight:600;cursor:pointer;margin-right:8px;}}
+button.sec{{background:#3d4048;color:#f2f4f8;}}
 </style></head><body>
 <h2>Lite Browser Settings</h2>
-<div class='card'><b>Live Stats:</b> {open_tabs} open tabs | Private WS: {last_pws:.1} MB</div>
+<div class='card'><b>Live Stats:</b> {open_tabs} open tabs | Private WS: {last_pws:.1} MB | <a href='lite://about' style='color:#12a594;text-decoration:none;'>About &amp; Licenses</a></div>
 <div class='card'>
   <h3>Memory &amp; Performance</h3>
   <label>Budget (MB) <input id='budget' type='number' value='{}'></label>
@@ -2022,6 +2024,27 @@ fn render_bookmarks_html(bookmarks: &[Bookmark]) -> String {
         <style>body{{font-family:'Segoe UI',sans-serif;padding:24px;background:#1e2024;color:#f2f4f8;}}\
         a{{color:#4cc2ff;text-decoration:none;}} li{{margin:8px 0;}} small{{color:#9aa0ab;}}</style></head>\
         <body><h2>Bookmarks</h2><ul>{rows}</ul></body></html>"
+    )
+}
+
+fn render_about_html() -> String {
+    let icon = include_str!("../assets/lite-icon.svg");
+    let licenses = escape_html(include_str!("../THIRD_PARTY_LICENSES.md"));
+    format!(
+        "<!DOCTYPE html><html><head><meta charset='utf-8'><title>About Lite</title>\
+        <style>body{{font-family:system-ui,'Segoe UI',sans-serif;padding:24px;background:#14161a;color:#f2f4f8;max-width:860px;margin:auto;line-height:1.5;}}\
+        .hdr{{display:flex;align-items:center;gap:12px;margin-bottom:16px;}} .hdr svg{{width:44px;height:44px;}}\
+        .card{{background:#1e2024;border:1px solid #30343c;padding:16px;border-radius:8px;margin-bottom:16px;}}\
+        a{{color:#12a594;text-decoration:none;}} pre{{white-space:pre-wrap;font-size:12px;color:#c9d1d9;max-height:520px;overflow:auto;background:#111317;padding:12px;border-radius:6px;border:1px solid #262a31;}}</style></head>\
+        <body>\
+        <div class='hdr'>{icon}<div><h2 style='margin:0;'>Lite Browser</h2><small style='color:#9aa0ab;'>Independent project &middot; Uses Microsoft Edge WebView2 Runtime</small></div></div>\
+        <div class='card'>\
+        <p>This project is independent and is <b>not</b> affiliated with, sponsored by, or endorsed by Microsoft or DuckDuckGo. All product names and trademarks belong to their respective owners.</p>\
+        <p>Search results (default engine) are provided by <a href='https://duckduckgo.com'>DuckDuckGo</a>. Adblock filter lists (EasyList &amp; EasyPrivacy) are authored by <a href='https://easylist.to/'>The EasyList authors</a> (GPL-3.0-or-later OR CC BY-SA 3.0).</p>\
+        <p>WebView2 Runtime redistribution docs: <a href='https://learn.microsoft.com/en-us/microsoft-edge/webview2/how-to/distribute'>learn.microsoft.com/.../webview2/how-to/distribute</a>.</p>\
+        </div>\
+        <div class='card'><h3>Third-Party Licenses (THIRD_PARTY_LICENSES.md)</h3><pre>{licenses}</pre></div>\
+        </body></html>"
     )
 }
 
