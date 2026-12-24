@@ -244,6 +244,7 @@ pub fn is_server_file_changed(saved: &PartState, probe: &ProbeMetadata) -> bool 
 
 /// Writes NTFS Mark-of-the-Web (`Zone.Identifier` Alternate Data Stream) so Windows SmartScreen
 /// inspects downloaded files from the Internet zone (`ZoneId=3`). Never writes query tokens or cookies.
+#[cfg(windows)]
 pub fn write_mark_of_the_web(target_path: &Path, source_url: &str, referrer: Option<&str>) {
     let mut ads_os = target_path.as_os_str().to_os_string();
     ads_os.push(":Zone.Identifier");
@@ -271,6 +272,9 @@ pub fn write_mark_of_the_web(target_path: &Path, source_url: &str, referrer: Opt
         Err(err) => log::warn!("Could not open Zone.Identifier ADS: {err}"),
     }
 }
+
+#[cfg(not(windows))]
+pub fn write_mark_of_the_web(_target_path: &Path, _source_url: &str, _referrer: Option<&str>) {}
 
 /// Streams a file on disk in 64 KB chunks and returns its lowercase hex SHA-256 digest.
 pub fn compute_file_sha256(path: &Path) -> Result<String, String> {

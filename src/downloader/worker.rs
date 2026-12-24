@@ -1,4 +1,7 @@
 use std::fs::OpenOptions;
+#[cfg(unix)]
+use std::os::unix::fs::FileExt;
+#[cfg(windows)]
 use std::os::windows::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -11,7 +14,9 @@ use reqwest::header::{
 };
 use reqwest::{Client, StatusCode};
 use tokio::sync::Notify;
+#[cfg(windows)]
 use windows::core::HSTRING;
+#[cfg(windows)]
 use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 
 use crate::downloader::segment::{
@@ -100,6 +105,7 @@ pub fn build_http_client() -> Result<Client, String> {
         .map_err(|e| format!("Failed to build HTTP client: {e}"))
 }
 
+#[cfg(windows)]
 pub fn check_disk_space(dir: &Path, required_bytes: u64) -> Result<(), String> {
     if required_bytes == 0 {
         return Ok(());
@@ -125,6 +131,11 @@ pub fn check_disk_space(dir: &Path, required_bytes: u64) -> Result<(), String> {
             free_to_caller / (1024 * 1024)
         ));
     }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn check_disk_space(_dir: &Path, _required_bytes: u64) -> Result<(), String> {
     Ok(())
 }
 
@@ -1009,10 +1020,13 @@ fn flush_segment_buf(
 
     let mut written_total = 0usize;
     while written_total < max_len {
-        match file.seek_write(
-            &buf[written_total..max_len],
-            write_offset + written_total as u64,
-        ) {
+        let slice = &buf[written_total..max_len];
+        let offset = write_offset + written_total as u64;
+        #[cfg(windows)]
+        let write_res = file.seek_write(slice, offset);
+        #[cfg(unix)]
+        let write_res = file.write_at(slice, offset);
+        match write_res {
             Ok(0) => return FlushOutcome::Error(String::from("Disk write returned 0 bytes")),
             Ok(n) => written_total += n,
             Err(e) => return FlushOutcome::Error(format!("Disk write error: {e}")),

@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-12a594?style=flat-square" alt="Windows" />
+  <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-12a594?style=flat-square" alt="Windows & Linux" />
   <img src="https://img.shields.io/badge/Language-Rust-000000?style=flat-square&logo=rust" alt="Rust" />
   <img src="https://img.shields.io/badge/Engine-WebView2-1e293b?style=flat-square" alt="WebView2" />
   <img src="https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-2ee6c5?style=flat-square" alt="License" />
@@ -72,6 +72,17 @@ cargo build --release
 
 ```powershell
 .\scripts\benchmark_20_tabs.ps1
+```
+
+### Linux (Ubuntu / Debian / Mint / Fedora / Arch / openSUSE)
+
+See the full multi-distro guide: [docs/linux-install.md](docs/linux-install.md)
+
+```bash
+mkdir -p ~/.local/bin
+curl -L "https://github.com/Muhamde21/lite-browser/releases/latest/download/lite-browser-linux-x86_64" -o ~/.local/bin/lite-browser
+chmod +x ~/.local/bin/lite-browser
+~/.local/bin/lite-browser
 ```
 
 ---

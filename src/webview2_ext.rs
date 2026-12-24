@@ -1,3 +1,5 @@
+#[cfg(windows)]
+mod platform_win {
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -710,3 +712,98 @@ pub fn complete_permission_deferral(perm_id: u64, allow: bool) {
         }
     }
 }
+
+}
+#[cfg(windows)]
+pub use platform_win::*;
+
+#[cfg(not(windows))]
+mod platform_linux {
+    use std::path::{Path, PathBuf};
+
+    use tao::event_loop::EventLoopProxy;
+    use wry::WebView;
+
+    use crate::adblock::Adblocker;
+    use crate::app::UserEvent;
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum MemoryTarget {
+        Low,
+        Normal,
+    }
+
+    pub fn set_memory_target(_view: &WebView, _target: MemoryTarget) -> bool {
+        false
+    }
+
+    pub fn try_suspend(_view: &WebView, _tab_id: u32, _proxy: EventLoopProxy<UserEvent>) -> bool {
+        false
+    }
+
+    pub fn resume(_view: &WebView) -> bool {
+        false
+    }
+
+    pub fn attach_audio_listener(_view: &WebView, _tab_id: u32, _proxy: EventLoopProxy<UserEvent>) {}
+
+    pub fn attach_adblock_filter(
+        _view: &WebView,
+        _tab_id: u32,
+        _adblocker: Adblocker,
+        _proxy: EventLoopProxy<UserEvent>,
+    ) {
+    }
+
+    pub fn theme_background_rgba(dark: bool) -> (u8, u8, u8, u8) {
+        if dark {
+            (20, 22, 26, 255)
+        } else {
+            (248, 249, 251, 255)
+        }
+    }
+
+    pub fn set_window_background(_window: &tao::window::Window, _dark: bool) {}
+
+    pub fn set_default_background(_view: &WebView, _dark: bool) {}
+
+    pub fn apply_webview_settings(_view: &WebView) {}
+
+    pub fn browser_version(_view: &WebView) -> Option<String> {
+        Some(String::from("WebKitGTK (Linux)"))
+    }
+
+    pub fn complete_download_deferral(_deferral_id: u64, _cancel: bool) {}
+
+    pub fn attach_download_interceptor(
+        _view: &WebView,
+        _tab_id: u32,
+        _proxy: EventLoopProxy<UserEvent>,
+    ) {
+    }
+
+    pub fn attach_native_download_bench(
+        _view: &WebView,
+        _target_file: PathBuf,
+        _proxy: EventLoopProxy<UserEvent>,
+    ) {
+    }
+
+    pub fn attach_navigation_guard(_view: &WebView) {}
+
+    pub fn attach_permission_handler(
+        _view: &WebView,
+        _tab_id: u32,
+        _proxy: EventLoopProxy<UserEvent>,
+    ) {
+    }
+
+    pub fn print_page_to_pdf(_view: &WebView, _out_path: &Path) -> bool {
+        false
+    }
+
+    pub fn complete_permission_deferral(_perm_id: u64, _allow: bool) {}
+}
+
+#[cfg(not(windows))]
+pub use platform_linux::*;

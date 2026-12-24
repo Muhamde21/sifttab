@@ -70,6 +70,7 @@ pub fn assess_pre_download(url: &str, file_name: &str, _mime_type: &str) -> PreD
     PreDownloadVerdict::Allow
 }
 
+#[cfg(windows)]
 fn find_defender_mpcmdrun() -> Option<PathBuf> {
     if let Ok(pf) = std::env::var("ProgramFiles") {
         let p = PathBuf::from(pf).join("Windows Defender").join("MpCmdRun.exe");
@@ -94,6 +95,7 @@ fn find_defender_mpcmdrun() -> Option<PathBuf> {
 
 /// Scans a downloaded file with Windows Defender (`MpCmdRun.exe -Scan -ScanType 3`).
 /// Zero extra resident RAM: runs only on completed files before exposing them to the user.
+#[cfg(windows)]
 pub fn scan_file_with_defender(path: &Path) -> ScanVerdict {
     let Some(exe) = find_defender_mpcmdrun() else {
         return ScanVerdict::Unavailable(String::from("Windows Defender CLI not found"));
@@ -123,6 +125,26 @@ pub fn scan_file_with_defender(path: &Path) -> ScanVerdict {
             }
         }
         Err(e) => ScanVerdict::Unavailable(format!("Failed to invoke Defender: {e}")),
+    }
+}
+
+/// On Linux, optionally scans completed downloads with ClamAV (`clamscan`) if installed.
+#[cfg(not(windows))]
+pub fn scan_file_with_defender(path: &Path) -> ScanVerdict {
+    match Command::new("clamscan").args(["--no-summary"]).arg(path).output() {
+        Ok(out) => match out.status.code() {
+            Some(0) => ScanVerdict::Clean,
+            Some(1) => {
+                let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                ScanVerdict::Threat(if text.is_empty() {
+                    String::from("Threat detected by ClamAV")
+                } else {
+                    text
+                })
+            }
+            _ => ScanVerdict::Unavailable(String::from("clamscan returned an error")),
+        },
+        Err(_) => ScanVerdict::Unavailable(String::from("ClamAV (clamscan) not installed")),
     }
 }
 

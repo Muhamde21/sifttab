@@ -6,10 +6,12 @@ use std::sync::{Arc, RwLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use tao::{event_loop::EventLoopProxy, window::Window};
+#[cfg(windows)]
+use wry::WebViewBuilderExtWindows;
 use wry::{
     dpi::{LogicalPosition as WryPos, LogicalSize as WrySize, Position, Size},
     http::{header::CONTENT_TYPE, Response},
-    Rect, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows,
+    Rect, WebContext, WebView, WebViewBuilder,
 };
 
 use crate::adblock::{self, Adblocker};
@@ -454,6 +456,7 @@ impl App {
         let mut builder = WebViewBuilder::with_web_context(&mut self.web_context)
             .with_bounds(content_rect(logical.width, logical.height))
             .with_incognito(is_private);
+        #[cfg(windows)]
         if self.settings.extensions_enabled {
             let ext_dir = resolve_extensions_dir();
             let _ = std::fs::create_dir_all(&ext_dir);
@@ -1785,7 +1788,12 @@ impl App {
                 }
             }
             "open_folder" => {
+                #[cfg(windows)]
                 let _ = std::process::Command::new("explorer")
+                    .arg(&ext_root)
+                    .spawn();
+                #[cfg(not(windows))]
+                let _ = std::process::Command::new("xdg-open")
                     .arg(&ext_root)
                     .spawn();
             }
@@ -2205,6 +2213,12 @@ fn resolve_data_root() -> PathBuf {
     if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
         return PathBuf::from(local_app_data).join("LiteBrowser");
     }
+    if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
+        return PathBuf::from(xdg).join("LiteBrowser");
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        return PathBuf::from(home).join(".local/share/LiteBrowser");
+    }
     std::env::temp_dir().join("lite-browser")
 }
 
@@ -2215,6 +2229,12 @@ fn resolve_user_data_dir() -> PathBuf {
 fn resolve_downloads_dir() -> PathBuf {
     if let Ok(profile) = std::env::var("USERPROFILE") {
         let p = PathBuf::from(profile).join("Downloads");
+        if p.exists() || std::fs::create_dir_all(&p).is_ok() {
+            return p;
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        let p = PathBuf::from(home).join("Downloads");
         if p.exists() || std::fs::create_dir_all(&p).is_ok() {
             return p;
         }

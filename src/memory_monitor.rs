@@ -1,3 +1,5 @@
+#[cfg(windows)]
+mod platform_win {
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -425,3 +427,96 @@ fn append_csv(path: &PathBuf, tabs: usize, report: &MemoryReport) {
         );
     }
 }
+
+}
+#[cfg(windows)]
+pub use platform_win::*;
+
+#[cfg(not(windows))]
+mod platform_linux {
+    use std::fs::{self, OpenOptions};
+    use std::io::Write;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    use serde::Serialize;
+    use tao::event_loop::EventLoopProxy;
+
+    use crate::app::UserEvent;
+
+    #[derive(Debug, Clone, Default, Serialize)]
+    pub struct MemoryReport {
+        pub main_private_ws_mb: f64,
+        pub main_private_mb: f64,
+        pub main_ws_mb: f64,
+        pub browser_private_ws_mb: f64,
+        pub gpu_private_ws_mb: f64,
+        pub renderers_private_ws_mb: f64,
+        pub utility_private_ws_mb: f64,
+        pub total_private_ws_mb: f64,
+        pub total_private_mb: f64,
+        pub total_ws_mb: f64,
+        pub compressed_or_paged_mb: f64,
+        pub renderer_count: usize,
+        pub process_count: usize,
+        pub downloader_active: usize,
+        pub downloader_pws_mb: f64,
+    }
+
+    pub fn start_monitor(
+        proxy: EventLoopProxy<UserEvent>,
+        _tab_count: Arc<AtomicUsize>,
+        dl_active_count: Arc<AtomicUsize>,
+        csv_path: PathBuf,
+    ) {
+        if let Some(parent) = csv_path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        std::thread::spawn(move || loop {
+            let mut report = sample_process_tree(std::process::id());
+            report.downloader_active = dl_active_count.load(Ordering::Relaxed);
+            if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&csv_path) {
+                let ts = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                let _ = writeln!(f, "{ts},{:.1},{:.1}", report.total_private_ws_mb, report.total_ws_mb);
+            }
+            if proxy.send_event(UserEvent::MemorySnapshot(report)).is_err() {
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        });
+    }
+
+    pub fn sample_process_tree(_root_pid: u32) -> MemoryReport {
+        let mut rss_kb = 0.0f64;
+        let mut data_kb = 0.0f64;
+        if let Ok(status) = fs::read_to_string("/proc/self/status") {
+            for line in status.lines() {
+                if let Some(rest) = line.strip_prefix("VmRSS:") {
+                    rss_kb = rest.split_whitespace().next().and_then(|s| s.parse().ok()).unwrap_or(0.0);
+                } else if let Some(rest) = line.strip_prefix("VmData:") {
+                    data_kb = rest.split_whitespace().next().and_then(|s| s.parse().ok()).unwrap_or(0.0);
+                }
+            }
+        }
+        let rss_mb = (rss_kb / 1024.0 * 10.0).round() / 10.0;
+        let data_mb = (data_kb / 1024.0 * 10.0).round() / 10.0;
+        MemoryReport {
+            main_private_ws_mb: rss_mb,
+            main_private_mb: data_mb,
+            main_ws_mb: rss_mb,
+            total_private_ws_mb: rss_mb,
+            total_private_mb: data_mb,
+            total_ws_mb: rss_mb,
+            process_count: 1,
+            ..Default::default()
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub use platform_linux::*;

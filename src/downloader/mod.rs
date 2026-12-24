@@ -482,20 +482,25 @@ impl DownloadManager {
 
     pub fn open_file(&self, id: u64) -> Result<(), String> {
         let tp = self.completed_path_for(id)?;
-        Command::new("explorer.exe")
-            .arg(&tp)
-            .spawn()
-            .map_err(|e| format!("Failed to open file: {e}"))?;
+        #[cfg(windows)]
+        let res = Command::new("explorer.exe").arg(&tp).spawn();
+        #[cfg(not(windows))]
+        let res = Command::new("xdg-open").arg(&tp).spawn();
+        res.map_err(|e| format!("Failed to open file: {e}"))?;
         Ok(())
     }
 
     pub fn open_folder(&self, id: u64) -> Result<(), String> {
         let tp = self.path_for(id)?;
-        let arg = format!("/select,{}", tp.display());
-        Command::new("explorer.exe")
-            .arg(arg)
-            .spawn()
-            .map_err(|e| format!("Failed to open folder: {e}"))?;
+        #[cfg(windows)]
+        let res = Command::new("explorer.exe")
+            .arg(format!("/select,{}", tp.display()))
+            .spawn();
+        #[cfg(not(windows))]
+        let res = Command::new("xdg-open")
+            .arg(tp.parent().unwrap_or_else(|| Path::new(".")))
+            .spawn();
+        res.map_err(|e| format!("Failed to open folder: {e}"))?;
         Ok(())
     }
 

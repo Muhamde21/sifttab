@@ -1,4 +1,4 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod adblock;
 mod app;
@@ -25,16 +25,25 @@ use tao::{
     event_loop::{ControlFlow, EventLoopBuilder},
     window::WindowBuilder,
 };
+#[cfg(windows)]
 use windows::core::HSTRING;
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
 
 use crate::app::{App, UserEvent};
 
 fn install_panic_hook() {
     std::panic::set_hook(Box::new(|info| {
-        let mut path = std::env::var("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| std::env::temp_dir());
+        let mut path = if cfg!(windows) {
+            std::env::var("LOCALAPPDATA")
+                .map(PathBuf::from)
+                .unwrap_or_else(|_| std::env::temp_dir())
+        } else {
+            std::env::var("XDG_DATA_HOME")
+                .map(PathBuf::from)
+                .or_else(|_| std::env::var("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+                .unwrap_or_else(|_| std::env::temp_dir())
+        };
         path.push("LiteBrowser");
         let _ = fs::create_dir_all(&path);
         path.push("crash.log");
@@ -49,12 +58,18 @@ fn install_panic_hook() {
     }));
 }
 
+#[cfg(windows)]
 fn show_error_dialog(title: &str, message: &str) {
     let t = HSTRING::from(title);
     let m = HSTRING::from(message);
     unsafe {
         let _ = MessageBoxW(None, &m, &t, MB_OK | MB_ICONERROR);
     }
+}
+
+#[cfg(not(windows))]
+fn show_error_dialog(title: &str, message: &str) {
+    eprintln!("{title}: {message}");
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

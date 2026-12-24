@@ -9,20 +9,54 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  build-windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo build --release
-      - name: Generate SHA-256
+      - name: Package Windows binary + SHA-256
         shell: pwsh
         run: |
           $hash = (Get-FileHash target\release\lite-browser.exe -Algorithm SHA256).Hash
           "$hash  lite-browser.exe" | Out-File -Encoding ascii lite-browser.exe.sha256
-      - uses: softprops/action-gh-release@v2
+      - uses: actions/upload-artifact@v4
         with:
-          files: |
+          name: windows-bin
+          path: |
             target/release/lite-browser.exe
             lite-browser.exe.sha256
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install WebKitGTK & GTK dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release
+      - name: Package Linux binary + SHA-256
+        run: |
+          cp target/release/lite-browser lite-browser-linux-x86_64
+          sha256sum lite-browser-linux-x86_64 > lite-browser-linux-x86_64.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-bin
+          path: |
+            lite-browser-linux-x86_64
+            lite-browser-linux-x86_64.sha256
+
+  publish:
+    needs: [ build-windows, build-linux ]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
           generate_release_notes: true
