@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-/// Placeholder GitHub repository (`owner/repo`). Update this once you publish the repo on GitHub!
-pub const GITHUB_REPO: &str = "YOUR_USERNAME/lite-browser";
+/// GitHub repository (`owner/repo`) used for quiet startup update checks.
+pub const GITHUB_REPO: &str = "Muhamde21/lite-browser";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpdateInfo {

@@ -32,7 +32,7 @@
 *(استبدل `<USERNAME>/<REPO>` باسم حسابك والمستودع بعد النشر على GitHub)*
 
 ```powershell
-$repo = "<USERNAME>/<REPO>"
+$repo = "Muhamde21/lite-browser"
 $dir  = "$env:LOCALAPPDATA\Programs\LiteBrowser"
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 
@@ -52,8 +52,8 @@ Start-Process "$dir\lite-browser.exe"
 ### الطريقة 2: الاستنساخ والبناء من المصدر (Rust)
 
 ```powershell
-git clone https://github.com/<USERNAME>/<REPO>.git
-cd <REPO>
+git clone https://github.com/Muhamde21/lite-browser.git
+cd lite-browser
 cargo test
 cargo clippy -- -D warnings
 cargo build --release
@@ -121,7 +121,7 @@ cargo build --release
 ```powershell
 # 1. حدّث السطر GITHUB_REPO في src/updater.rs إلى "USERNAME/REPO"
 # 2. اربط المستودع وادفع الكود
-git remote add origin https://github.com/<USERNAME>/<REPO>.git
+git remote add origin https://github.com/Muhamde21/lite-browser.git
 git push -u origin master
 
 # 3. انشر أول إصدار (سيبني GitHub Actions ملف exe وينشره تلقائياً)
