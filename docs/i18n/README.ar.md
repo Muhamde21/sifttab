@@ -56,6 +56,17 @@ cargo build --release
 .\target\release\sifttab.exe
 ```
 
+## إثباتات وقياسات الرام الفعلية
+
+<p align="center">
+  <img src="../../assets/ram-comparison.svg" alt="مقارنة رام SiftTab مع Microsoft Edge عند 20 تبويباً" width="100%" />
+</p>
+<p align="center">
+  <img src="../../assets/ram-progression.svg" alt="تطور رام الواجهة ومدير التنزيلات" width="100%" />
+</p>
+
+الجداول الكاملة: [تقرير الإنجاز ومقارنة Edge](../edge_comparison_and_progress_ar.md)
+
 ## التنزيل والبناء على Linux
 
 > **ملاحظة صريحة:** نسخة Linux مبنية فوق **WebKitGTK 4.1** عبر GitHub Actions (`ubuntu-latest`)، و**لم يتم فحصها أو تجربتها على نظام Linux حقيقي بعد** (المتوفر حالياً هو دعم البناء فقط). ميزات WebView2 الخاصة بويندوز (`TrySuspend`، `PrintToPdf`، وإضافات Chromium) غير متوفرة على Linux حالياً.

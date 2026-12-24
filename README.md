@@ -82,6 +82,17 @@ cargo build --release
 .\target\release\sifttab.exe
 ```
 
+## RAM Benchmarks & Proof
+
+<p align="center">
+  <img src="assets/ram-comparison.svg" alt="SiftTab vs Microsoft Edge 20-Tab RAM Comparison" width="100%" />
+</p>
+<p align="center">
+  <img src="assets/ram-progression.svg" alt="SiftTab UI and Downloader RAM Proof" width="100%" />
+</p>
+
+Full measured tables & reports: [English](docs/edge_comparison_and_progress_en.md) · [العربية](docs/edge_comparison_and_progress_ar.md)
+
 ### 20-Tab RAM Benchmark
 
 ```powershell

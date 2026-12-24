@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 500" width="1100" height="500" role="img" aria-label="SiftTab vs Microsoft Edge 20-Tab RAM Comparison">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0f1318"/>
+      <stop offset="100%" stop-color="#161f26"/>
+    </linearGradient>
+    <linearGradient id="sift" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0d9488"/>
+      <stop offset="100%" stop-color="#34f5d2"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1100" height="500" rx="20" fill="url(#bg)"/>
+  <rect x="1.5" y="1.5" width="1097" height="497" rx="19" fill="none" stroke="#253038" stroke-width="2"/>
+
+  <!-- Header -->
+  <text x="48" y="58" font-family="system-ui, 'Segoe UI', sans-serif" font-size="30" font-weight="700" fill="#f2f5f8">20 Open Tabs — Memory Usage Comparison</text>
+  <text x="48" y="88" font-family="system-ui, 'Segoe UI', sans-serif" font-size="16" fill="#9aa7b4">SiftTab vs Microsoft Edge (159.0.4402.55, 42 processes) · Measured via Win32 PrivateWorkingSetSize</text>
+
+  <!-- Legend -->
+  <g font-family="system-ui, 'Segoe UI', sans-serif" font-size="14" font-weight="600">
+    <rect x="780" y="42" width="14" height="14" rx="3" fill="#475569"/>
+    <text x="802" y="54" fill="#cbd5e1">Microsoft Edge</text>
+    <rect x="935" y="42" width="14" height="14" rx="3" fill="url(#sift)"/>
+    <text x="957" y="54" fill="#34f5d2">SiftTab</text>
+  </g>
+
+  <!-- Metric 1: Private WS (Task Manager) -->
+  <g font-family="system-ui, 'Segoe UI', sans-serif">
+    <text x="48" y="146" font-size="18" font-weight="700" fill="#e2e8f0">Private WS (Task Manager)</text>
+    <rect x="48" y="158" width="330" height="24" rx="6" fill="#475569"/>
+    <text x="390" y="176" font-size="15" font-weight="600" fill="#cbd5e1">1,089.0 MB</text>
+    <rect x="48" y="188" width="121" height="24" rx="6" fill="url(#sift)"/>
+    <text x="181" y="206" font-size="15" font-weight="700" fill="#34f5d2">399.8 MB</text>
+    <rect x="275" y="188" width="76" height="24" rx="12" fill="#122d2b" stroke="#12a594" stroke-width="1"/>
+    <text x="313" y="205" text-anchor="middle" font-size="13" font-weight="700" fill="#34f5d2">-63.3%</text>
+  </g>
+
+  <!-- Metric 2: Private Bytes (Commit) -->
+  <g font-family="system-ui, 'Segoe UI', sans-serif">
+    <text x="48" y="254" font-size="18" font-weight="700" fill="#e2e8f0">Private Bytes (Commit)</text>
+    <rect x="48" y="266" width="481" height="24" rx="6" fill="#475569"/>
+    <text x="541" y="284" font-size="15" font-weight="600" fill="#cbd5e1">1,587.2 MB</text>
+    <rect x="48" y="296" width="189" height="24" rx="6" fill="url(#sift)"/>
+    <text x="249" y="314" font-size="15" font-weight="700" fill="#34f5d2">623.8 MB</text>
+    <rect x="342" y="296" width="76" height="24" rx="12" fill="#122d2b" stroke="#12a594" stroke-width="1"/>
+    <text x="380" y="313" text-anchor="middle" font-size="13" font-weight="700" fill="#34f5d2">-60.7%</text>
+  </g>
+
+  <!-- Metric 3: Working Set (Total) -->
+  <g font-family="system-ui, 'Segoe UI', sans-serif">
+    <text x="48" y="362" font-size="18" font-weight="700" fill="#e2e8f0">Working Set (Total)</text>
+    <rect x="48" y="374" width="832" height="24" rx="6" fill="#475569"/>
+    <text x="892" y="392" font-size="15" font-weight="600" fill="#cbd5e1">2,742.6 MB</text>
+    <rect x="48" y="404" width="308" height="24" rx="6" fill="url(#sift)"/>
+    <text x="368" y="422" font-size="15" font-weight="700" fill="#34f5d2">1,015.7 MB</text>
+    <rect x="468" y="404" width="76" height="24" rx="12" fill="#122d2b" stroke="#12a594" stroke-width="1"/>
+    <text x="506" y="421" text-anchor="middle" font-size="13" font-weight="700" fill="#34f5d2">-63.0%</text>
+  </g>
+
+  <!-- Highlight box -->
+  <rect x="740" y="138" width="312" height="148" rx="14" fill="#122026" stroke="#1e3a3f" stroke-width="1.5"/>
+  <text x="764" y="170" font-family="system-ui, 'Segoe UI', sans-serif" font-size="15" font-weight="700" fill="#34f5d2">Extra Measured Highlights</text>
+  <text x="764" y="200" font-family="system-ui, 'Segoe UI', sans-serif" font-size="14" fill="#e2e8f0">• Release v0.1.0 + Adblock (13 tabs):</text>
+  <text x="778" y="220" font-family="system-ui, 'Segoe UI', sans-serif" font-size="14" font-weight="700" fill="#34f5d2">452.9 MB Private WS (-58.4%)</text>
+  <text x="764" y="248" font-family="system-ui, 'Segoe UI', sans-serif" font-size="14" fill="#e2e8f0">• 20-tab restore (1 Live / 19 Sleep):</text>
+  <text x="778" y="268" font-family="system-ui, 'Segoe UI', sans-serif" font-size="14" font-weight="700" fill="#34f5d2">217.7 MB Private WS</text>
+
+  <!-- Footer -->
+  <text x="48" y="470" font-family="system-ui, 'Segoe UI', sans-serif" font-size="13" fill="#7c8b99">Reproduce yourself with: .\scripts\benchmark_20_tabs.ps1 · WebView2 Runtime 158.0.4370.61 · Full logs in docs/edge_comparison_and_progress_en.md</text>
+</svg>
