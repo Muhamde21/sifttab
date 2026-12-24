@@ -260,38 +260,30 @@
         "GPU: " + r.gpu_private_ws_mb + " MB | Renderers (" + r.renderer_count + "): " + r.renderers_private_ws_mb + " MB\n" +
         "Downloader (active " + (r.downloader_active || 0) + "): " + (r.downloader_pws_mb || 0) + " MB\n" +
         "Utility/Crashpad: " + r.utility_private_ws_mb + " MB | Processes: " + r.process_count;
-    function syncChromeHeight() {
-      let extra = 0;
-      if (permBar && !permBar.hidden) extra += 32;
-      if (dlToast && !dlToast.hidden) extra += 42;
-      if (quickSwitcher && !quickSwitcher.hidden) extra += 38;
-      if (updatePill && !updatePill.hidden) extra += 32;
-      send({ type: "set_chrome_extra_height", extra_h: extra });
-    }
-    if (msg.type === "set_theme" && msg.theme) {
+    } else if (msg.type === "set_theme" && msg.theme) {
       document.documentElement.dataset.theme = msg.theme;
     } else if (msg.type === "permission_prompt") {
       activePermId = msg.id;
       permText.textContent = (msg.origin || "This site") + " requests " + (msg.kind || "permission");
       permBar.hidden = false;
-      syncChromeHeight();
+      syncChromeHeightOuter();
     } else if (msg.type === "download_toast") {
       dlToastTitle.textContent = msg.file_name || "Download";
       dlToastMsg.textContent = msg.message || "";
       dlToast.classList.toggle("blocked", msg.kind === "blocked" || msg.kind === "threat");
       dlToast.hidden = false;
-      syncChromeHeight();
+      syncChromeHeightOuter();
       clearTimeout(dlToastTimer);
-      dlToastTimer = setTimeout(() => { dlToast.hidden = true; syncChromeHeight(); }, msg.kind === "blocked" ? 9000 : 5000);
+      dlToastTimer = setTimeout(() => { dlToast.hidden = true; syncChromeHeightOuter(); }, msg.kind === "blocked" ? 9000 : 5000);
     } else if (msg.type === "toggle_quick_switcher") {
       quickSwitcher.hidden = !quickSwitcher.hidden;
-      syncChromeHeight();
+      syncChromeHeightOuter();
       if (!quickSwitcher.hidden) { qsInput.value = ""; qsInput.focus(); }
     } else if (msg.type === "update_available") {
       latestUpdate = { version: msg.version, url: msg.url };
       updateText.textContent = "New version " + msg.version + " available";
       updatePill.hidden = false;
-      syncChromeHeight();
+      syncChromeHeightOuter();
     }
   };
 
