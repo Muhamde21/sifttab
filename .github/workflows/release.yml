@@ -28,16 +28,18 @@ jobs:
       - name: Generate SHA-256 checksums
         shell: pwsh
         run: |
-          (Get-FileHash target\release\sifttab.exe -Algorithm SHA256).Hash + "  sifttab.exe" | Out-File -Encoding ascii sifttab.exe.sha256
-          (Get-FileHash dist\SiftTab-Setup.exe -Algorithm SHA256).Hash + "  SiftTab-Setup.exe" | Out-File -Encoding ascii SiftTab-Setup.exe.sha256
+          $lines = @(
+            ((Get-FileHash target\release\sifttab.exe -Algorithm SHA256).Hash + "  sifttab.exe"),
+            ((Get-FileHash dist\SiftTab-Setup.exe -Algorithm SHA256).Hash + "  SiftTab-Setup.exe")
+          )
+          $lines | Out-File -Encoding ascii windows-sha256.txt
       - uses: actions/upload-artifact@v4
         with:
           name: windows-bin
           path: |
             target/release/sifttab.exe
-            sifttab.exe.sha256
             dist/SiftTab-Setup.exe
-            SiftTab-Setup.exe.sha256
+            windows-sha256.txt
 
   build-linux:
     runs-on: ubuntu-latest
@@ -52,13 +54,13 @@ jobs:
       - name: Package Linux binary + SHA-256
         run: |
           cp target/release/sifttab sifttab-linux-x86_64
-          sha256sum sifttab-linux-x86_64 > sifttab-linux-x86_64.sha256
+          sha256sum sifttab-linux-x86_64 > linux-sha256.txt
       - uses: actions/upload-artifact@v4
         with:
           name: linux-bin
           path: |
             sifttab-linux-x86_64
-            sifttab-linux-x86_64.sha256
+            linux-sha256.txt
 
   publish:
     needs: [ build-windows, build-linux ]
@@ -68,6 +70,10 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - name: Combine checksums into SHA256SUMS.txt
+        run: |
+          cat dist/windows-sha256.txt dist/linux-sha256.txt > dist/SHA256SUMS.txt
+          rm -f dist/windows-sha256.txt dist/linux-sha256.txt
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*

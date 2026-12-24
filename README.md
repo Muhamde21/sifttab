@@ -61,11 +61,12 @@ $dir  = "$env:LOCALAPPDATA\Programs\SiftTab"
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 
 Invoke-WebRequest "https://github.com/$repo/releases/latest/download/sifttab.exe" -OutFile "$dir\sifttab.exe"
-Invoke-WebRequest "https://github.com/$repo/releases/latest/download/sifttab.exe.sha256" -OutFile "$dir\sifttab.exe.sha256"
+Invoke-WebRequest "https://github.com/$repo/releases/latest/download/SHA256SUMS.txt" -OutFile "$dir\SHA256SUMS.txt"
 
-$expected = (Get-Content "$dir\sifttab.exe.sha256").Split(" ")[0].Trim()
+$line     = Get-Content "$dir\SHA256SUMS.txt" | Where-Object { $_ -match "\ssifttab\.exe$" } | Select-Object -First 1
+$expected = ($line.Trim() -split '\s+')[0]
 $actual   = (Get-FileHash "$dir\sifttab.exe" -Algorithm SHA256).Hash
-if ($expected -eq $actual) { Write-Host "SHA-256 OK" -ForegroundColor Green } else { throw "SHA-256 MISMATCH!" }
+if ($expected.ToUpper() -eq $actual.ToUpper()) { Write-Host "SHA-256 OK" -ForegroundColor Green } else { throw "SHA-256 MISMATCH!" }
 
 Start-Process "$dir\sifttab.exe"
 ```

@@ -64,20 +64,23 @@ PY
 if [[ "$MODE" != "--from-source" ]]; then
   echo "==> Looking up latest Linux release on GitHub..."
   BIN_URL="$(resolve_release_asset "sifttab-linux-x86_64" || true)"
-  HASH_URL="$(resolve_release_asset "sifttab-linux-x86_64.sha256" || true)"
+  SUMS_URL="$(resolve_release_asset "SHA256SUMS.txt" || true)"
   if [[ -n "$BIN_URL" ]]; then
     curl -fL "$BIN_URL" -o "$BIN_PATH"
-    if [[ -n "$HASH_URL" ]]; then
-      curl -fL "$HASH_URL" -o "${BIN_PATH}.sha256"
-      EXPECTED="$(awk '{print $1}' "${BIN_PATH}.sha256")"
-      ACTUAL="$(sha256sum "$BIN_PATH" | awk '{print $1}')"
-      rm -f "${BIN_PATH}.sha256"
-      if [[ "$EXPECTED" != "$ACTUAL" ]]; then
-        rm -f "$BIN_PATH"
-        echo "Error: SHA-256 mismatch! Installation aborted."
-        exit 1
+    if [[ -n "$SUMS_URL" ]]; then
+      TMP_SUMS="$(mktemp)"
+      curl -fL "$SUMS_URL" -o "$TMP_SUMS"
+      EXPECTED="$(awk '/sifttab-linux-x86_64$/{print $1}' "$TMP_SUMS" | head -n1)"
+      rm -f "$TMP_SUMS"
+      if [[ -n "$EXPECTED" ]]; then
+        ACTUAL="$(sha256sum "$BIN_PATH" | awk '{print $1}')"
+        if [[ "${EXPECTED,,}" != "${ACTUAL,,}" ]]; then
+          rm -f "$BIN_PATH"
+          echo "Error: SHA-256 mismatch! Installation aborted."
+          exit 1
+        fi
+        echo "==> SHA-256 verified OK"
       fi
-      echo "==> SHA-256 verified OK"
     fi
     curl -fsSL "https://raw.githubusercontent.com/${REPO}/master/assets/lite-icon.svg" -o "${ICON_DIR}/sifttab.svg" || true
   else

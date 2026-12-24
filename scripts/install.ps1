@@ -24,25 +24,31 @@ function Get-ReleaseAssetUrl([string]$assetName) {
     return $null
 }
 
+# Helper: verify downloaded file against single clean SHA256SUMS.txt
+function Verify-Checksum([string]$filePath, [string]$assetName) {
+    $sumsUrl = Get-ReleaseAssetUrl "SHA256SUMS.txt"
+    if (-not $sumsUrl) { return }
+    $sp = Join-Path $env:TEMP "SiftTab-SHA256SUMS.txt"
+    Invoke-WebRequest -Uri $sumsUrl -OutFile $sp
+    $line = Get-Content $sp | Where-Object { $_ -match ("\s+" + [regex]::Escape($assetName) + "$") } | Select-Object -First 1
+    Remove-Item -LiteralPath $sp -Force -ErrorAction SilentlyContinue
+    if (-not $line) { return }
+    $expected = ($line.Trim() -split '\s+')[0]
+    $actual = (Get-FileHash $filePath -Algorithm SHA256).Hash
+    if ($expected.ToUpper() -ne $actual.ToUpper()) {
+        Remove-Item -LiteralPath $filePath -Force -ErrorAction SilentlyContinue
+        throw "SHA-256 mismatch for $assetName!"
+    }
+    Write-Host "==> SHA-256 verified OK ($assetName)" -ForegroundColor Green
+}
+
 # Prefer the self-contained Setup.exe (bundles binary, icon, docs, licenses, and WebView2 Bootstrapper)
 $setupUrl = Get-ReleaseAssetUrl "SiftTab-Setup.exe"
 if ($setupUrl) {
     $setupPath = Join-Path $env:TEMP "SiftTab-Setup.exe"
     Write-Host "==> Downloading self-contained SiftTab-Setup.exe..." -ForegroundColor Cyan
     Invoke-WebRequest -Uri $setupUrl -OutFile $setupPath
-    $hashUrl = Get-ReleaseAssetUrl "SiftTab-Setup.exe.sha256"
-    if ($hashUrl) {
-        $hp = "$setupPath.sha256"
-        Invoke-WebRequest -Uri $hashUrl -OutFile $hp
-        $expected = (Get-Content $hp).Split(" ")[0].Trim()
-        $actual = (Get-FileHash $setupPath -Algorithm SHA256).Hash
-        Remove-Item -LiteralPath $hp -Force -ErrorAction SilentlyContinue
-        if ($expected -ne $actual) {
-            Remove-Item -LiteralPath $setupPath -Force -ErrorAction SilentlyContinue
-            throw "SHA-256 mismatch for SiftTab-Setup.exe!"
-        }
-        Write-Host "==> SHA-256 verified OK" -ForegroundColor Green
-    }
+    Verify-Checksum $setupPath "SiftTab-Setup.exe"
     Start-Process -FilePath $setupPath
     exit 0
 }
@@ -74,18 +80,7 @@ if (-not $hasWv2) {
 }
 
 Invoke-WebRequest -Uri $exeUrl -OutFile $exePath
-$hashUrl = Get-ReleaseAssetUrl "sifttab.exe.sha256"
-if ($hashUrl) {
-    $hp = "$exePath.sha256"
-    Invoke-WebRequest -Uri $hashUrl -OutFile $hp
-    $expected = (Get-Content $hp).Split(" ")[0].Trim()
-    $actual = (Get-FileHash $exePath -Algorithm SHA256).Hash
-    Remove-Item -LiteralPath $hp -Force -ErrorAction SilentlyContinue
-    if ($expected -ne $actual) {
-        Remove-Item -LiteralPath $exePath -Force -ErrorAction SilentlyContinue
-        throw "SHA-256 mismatch!"
-    }
-}
+Verify-Checksum $exePath "sifttab.exe"
 
 $wsh = New-Object -ComObject WScript.Shell
 foreach ($lnkDir in @(
