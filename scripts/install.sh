@@ -10,13 +10,13 @@ MODE="${1:-binary}"
 
 echo "==> SiftTab Linux Installer"
 
-# 1. Install runtime dependencies per distro
+# 1. Install runtime/build dependencies per distro
 if command -v dnf >/dev/null 2>&1; then
   echo "==> Detected Fedora/DNF"
   if [[ "$MODE" == "--from-source" ]]; then
     sudo dnf install -y webkit2gtk4.1-devel gtk3-devel libappindicator-gtk3-devel librsvg2-devel pkg-config git curl
   else
-    sudo dnf install -y webkit2gtk4.1 gtk3 libappindicator-gtk3 librsvg2 curl
+    sudo dnf install -y webkit2gtk4.1 gtk3 libappindicator-gtk3 librsvg2 curl python3
   fi
 elif command -v apt-get >/dev/null 2>&1; then
   echo "==> Detected Debian/Ubuntu/APT"
@@ -24,22 +24,69 @@ elif command -v apt-get >/dev/null 2>&1; then
   if [[ "$MODE" == "--from-source" ]]; then
     sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev pkg-config git curl
   else
-    sudo apt-get install -y libwebkit2gtk-4.1-0 libgtk-3-0 libayatana-appindicator3-1 librsvg2-2 curl
+    sudo apt-get install -y libwebkit2gtk-4.1-0 libgtk-3-0 libayatana-appindicator3-1 librsvg2-2 curl python3
   fi
 elif command -v pacman >/dev/null 2>&1; then
   echo "==> Detected Arch/Pacman"
-  sudo pacman -S --needed webkit2gtk-4.1 gtk3 libayatana-appindicator librsvg pkgconf git curl
+  sudo pacman -S --needed webkit2gtk-4.1 gtk3 libayatana-appindicator librsvg pkgconf git curl python
 elif command -v zypper >/dev/null 2>&1; then
   echo "==> Detected openSUSE/Zypper"
-  sudo zypper install -y webkit2gtk3-devel gtk3-devel libayatana-appindicator3-devel librsvg-devel pkg-config git curl
+  sudo zypper install -y webkit2gtk3-devel gtk3-devel libayatana-appindicator3-devel librsvg-devel pkg-config git curl python3
 else
   echo "Warning: Unknown package manager. Ensure WebKitGTK 4.1, GTK 3, and librsvg2 are installed."
 fi
 
 mkdir -p "$INSTALL_DIR" "$ICON_DIR" "$APP_DIR"
 
-# 2. Install binary (either download from GitHub Releases or build from source)
-if [[ "$MODE" == "--from-source" ]]; then
+resolve_release_asset() {
+  local asset_name="$1"
+  local api_json=""
+  api_json="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null || true)"
+  if [[ -z "$api_json" ]]; then
+    api_json="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases" 2>/dev/null || true)"
+  fi
+  python3 - "$asset_name" "$api_json" <<'PY'
+import json, sys
+name, raw = sys.argv[1], sys.argv[2]
+if not raw.strip():
+    sys.exit(0)
+data = json.loads(raw)
+releases = [data] if isinstance(data, dict) else data
+for rel in releases:
+    for asset in rel.get("assets", []):
+        if asset.get("name") == name:
+            print(asset.get("browser_download_url", ""))
+            sys.exit(0)
+PY
+}
+
+# 2. Install binary (Release API lookup avoids broken /latest/ tag redirects)
+if [[ "$MODE" != "--from-source" ]]; then
+  echo "==> Looking up latest Linux release on GitHub..."
+  BIN_URL="$(resolve_release_asset "sifttab-linux-x86_64" || true)"
+  HASH_URL="$(resolve_release_asset "sifttab-linux-x86_64.sha256" || true)"
+  if [[ -n "$BIN_URL" ]]; then
+    curl -fL "$BIN_URL" -o "$BIN_PATH"
+    if [[ -n "$HASH_URL" ]]; then
+      curl -fL "$HASH_URL" -o "${BIN_PATH}.sha256"
+      EXPECTED="$(awk '{print $1}' "${BIN_PATH}.sha256")"
+      ACTUAL="$(sha256sum "$BIN_PATH" | awk '{print $1}')"
+      rm -f "${BIN_PATH}.sha256"
+      if [[ "$EXPECTED" != "$ACTUAL" ]]; then
+        rm -f "$BIN_PATH"
+        echo "Error: SHA-256 mismatch! Installation aborted."
+        exit 1
+      fi
+      echo "==> SHA-256 verified OK"
+    fi
+    curl -fsSL "https://raw.githubusercontent.com/${REPO}/master/assets/lite-icon.svg" -o "${ICON_DIR}/sifttab.svg" || true
+  else
+    echo "Notice: No published Linux release asset found yet for ${REPO}."
+    echo "Run with --from-source to build locally:"
+    echo "  curl -fsSL https://raw.githubusercontent.com/${REPO}/master/scripts/install.sh | bash -s -- --from-source"
+    exit 1
+  fi
+else
   TMP_DIR="$(mktemp -d)"
   trap 'rm -rf "$TMP_DIR"' EXIT
   if ! command -v cargo >/dev/null 2>&1; then
@@ -51,21 +98,6 @@ if [[ "$MODE" == "--from-source" ]]; then
   (cd "${TMP_DIR}/sifttab" && cargo build --release)
   cp "${TMP_DIR}/sifttab/target/release/sifttab" "$BIN_PATH"
   cp "${TMP_DIR}/sifttab/assets/lite-icon.svg" "${ICON_DIR}/sifttab.svg"
-else
-  echo "==> Downloading latest Linux release from GitHub..."
-  BASE_URL="https://github.com/${REPO}/releases/latest/download"
-  curl -fL "${BASE_URL}/sifttab-linux-x86_64" -o "$BIN_PATH"
-  curl -fL "${BASE_URL}/sifttab-linux-x86_64.sha256" -o "${BIN_PATH}.sha256"
-  echo "==> Verifying SHA-256..."
-  EXPECTED="$(awk '{print $1}' "${BIN_PATH}.sha256")"
-  ACTUAL="$(sha256sum "$BIN_PATH" | awk '{print $1}')"
-  rm -f "${BIN_PATH}.sha256"
-  if [[ "$EXPECTED" != "$ACTUAL" ]]; then
-    rm -f "$BIN_PATH"
-    echo "Error: SHA-256 mismatch! Installation aborted."
-    exit 1
-  fi
-  curl -fsSL "https://raw.githubusercontent.com/${REPO}/master/assets/lite-icon.svg" -o "${ICON_DIR}/sifttab.svg" || true
 fi
 
 chmod +x "$BIN_PATH"

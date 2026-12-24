@@ -3,7 +3,7 @@ name: Release
 on:
   push:
     tags:
-      - "v*.*.*"
+      - "v*"
 
 permissions:
   contents: write
@@ -15,17 +15,29 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo build --release
-      - name: Package Windows binary + SHA-256
+      - name: Download official WebView2 Evergreen Bootstrapper for Setup.exe
         shell: pwsh
         run: |
-          $hash = (Get-FileHash target\release\sifttab.exe -Algorithm SHA256).Hash
-          "$hash  sifttab.exe" | Out-File -Encoding ascii sifttab.exe.sha256
+          New-Item -ItemType Directory -Force -Path build_deps | Out-Null
+          Invoke-WebRequest "https://go.microsoft.com/fwlink/p/?LinkId=2124703" -OutFile build_deps\MicrosoftEdgeWebview2Setup.exe
+      - name: Build self-contained SiftTab-Setup.exe (Inno Setup)
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" scripts\windows-installer.iss
+      - name: Generate SHA-256 checksums
+        shell: pwsh
+        run: |
+          (Get-FileHash target\release\sifttab.exe -Algorithm SHA256).Hash + "  sifttab.exe" | Out-File -Encoding ascii sifttab.exe.sha256
+          (Get-FileHash dist\SiftTab-Setup.exe -Algorithm SHA256).Hash + "  SiftTab-Setup.exe" | Out-File -Encoding ascii SiftTab-Setup.exe.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: windows-bin
           path: |
             target/release/sifttab.exe
             sifttab.exe.sha256
+            dist/SiftTab-Setup.exe
+            SiftTab-Setup.exe.sha256
 
   build-linux:
     runs-on: ubuntu-latest
@@ -59,4 +71,5 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*
+          make_latest: true
           generate_release_notes: true
