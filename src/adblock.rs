@@ -92,6 +92,7 @@ impl Adblocker {
         }
     }
 
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn should_block(&self, url: &str, source_url: &str, request_type: &str) -> bool {
         if !*self.enabled.borrow() {
             return false;

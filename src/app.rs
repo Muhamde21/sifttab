@@ -33,6 +33,7 @@ pub const CHROME_HEIGHT: u32 = 82;
 const DEFAULT_HOME_URL: &str = "lite://newtab";
 
 #[derive(Debug)]
+#[cfg_attr(not(windows), allow(dead_code))]
 pub enum UserEvent {
     UiMessage(UiToRust),
     PageMessage {
@@ -465,6 +466,7 @@ impl App {
 
         let lite_cache = Arc::clone(&self.lite_cache);
 
+        #[cfg_attr(not(windows), allow(unused_mut))]
         let mut builder = WebViewBuilder::with_web_context(&mut self.web_context)
             .with_bounds(content_rect(logical.width, logical.height))
             .with_incognito(is_private);

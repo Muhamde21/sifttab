@@ -208,6 +208,7 @@ pub fn is_allowed_external_new_tab(url: &str) -> bool {
 }
 
 /// Validates top-level navigation targets inside WebView2.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn is_safe_navigation_url(url: &str) -> bool {
     let lower = url.trim().to_ascii_lowercase();
     lower.starts_with("https://")
