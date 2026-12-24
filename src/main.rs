@@ -172,6 +172,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 UserEvent::BenchNativeDone { ok } => {
                     app.handle_bench_native_done(ok);
                 }
+                UserEvent::PermissionRequested {
+                    id,
+                    tab_id,
+                    origin,
+                    kind,
+                } => {
+                    app.handle_permission_requested(id, tab_id, origin, kind);
+                }
             },
             _ => {}
         }

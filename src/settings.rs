@@ -23,6 +23,7 @@ pub struct Settings {
     pub download_connections: usize,
     pub max_concurrent_downloads: usize,
     pub download_speed_limit_kbps: u64,
+    pub extensions_enabled: bool,
 }
 
 impl Default for Settings {
@@ -47,6 +48,7 @@ impl Default for Settings {
             download_connections: 4,
             max_concurrent_downloads: 3,
             download_speed_limit_kbps: 0,
+            extensions_enabled: false,
         }
     }
 }

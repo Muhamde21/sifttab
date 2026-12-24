@@ -1,6 +1,6 @@
 use std::fs::OpenOptions;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -9,7 +9,7 @@ use tao::{event_loop::EventLoopProxy, window::Window};
 use wry::{
     dpi::{LogicalPosition as WryPos, LogicalSize as WrySize, Position, Size},
     http::{header::CONTENT_TYPE, Response},
-    Rect, WebContext, WebView, WebViewBuilder,
+    Rect, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows,
 };
 
 use crate::adblock::{self, Adblocker};
@@ -74,6 +74,12 @@ pub enum UserEvent {
     DownloadsUpdated,
     BenchNativeDone {
         ok: bool,
+    },
+    PermissionRequested {
+        id: u64,
+        tab_id: u32,
+        origin: String,
+        kind: String,
     },
 }
 
@@ -314,18 +320,37 @@ impl App {
     }
 
     pub fn create_tab(&mut self, url: Option<String>, activate: bool) -> wry::Result<u32> {
+        self.create_tab_with_mode(url, activate, false)
+    }
+
+    pub fn create_private_tab(&mut self, url: Option<String>, activate: bool) -> wry::Result<u32> {
+        self.create_tab_with_mode(url, activate, true)
+    }
+
+    fn create_tab_with_mode(
+        &mut self,
+        url: Option<String>,
+        activate: bool,
+        is_private: bool,
+    ) -> wry::Result<u32> {
         let target_url = url
             .map(|u| normalize_address_input(&u))
             .unwrap_or_else(|| DEFAULT_HOME_URL.to_string());
 
         let id = self.tab_manager.allocate_id();
-        let view = self.build_tab_webview(id, &target_url, activate)?;
+        let view = self.build_tab_webview_mode(id, &target_url, activate, is_private)?;
 
-        let tab = Tab::new(id, target_url, Some(view));
+        let mut tab = Tab::new(id, target_url, Some(view));
+        tab.is_private = is_private;
+        if is_private {
+            tab.title = String::from("[Private] New Tab");
+        }
         self.tab_manager.push_tab(tab, activate);
         self.tab_count
             .store(self.tab_manager.tabs.len(), Ordering::Relaxed);
-        self.session_dirty = true;
+        if !is_private {
+            self.session_dirty = true;
+        }
         self.sync_ui();
         Ok(id)
     }
@@ -335,6 +360,16 @@ impl App {
         id: u32,
         target_url: &str,
         visible: bool,
+    ) -> wry::Result<WebView> {
+        self.build_tab_webview_mode(id, target_url, visible, false)
+    }
+
+    fn build_tab_webview_mode(
+        &mut self,
+        id: u32,
+        target_url: &str,
+        visible: bool,
+        is_private: bool,
     ) -> wry::Result<WebView> {
         let logical = self
             .window
@@ -395,6 +430,7 @@ impl App {
                     else if (e.ctrlKey && e.shiftKey && e.key === "Tab") action = "prev_tab";
                     else if (e.ctrlKey && e.key.toLowerCase() === "l") action = "focus_address";
                     else if (e.ctrlKey && e.key.toLowerCase() === "j") action = "downloads";
+                    else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "n") action = "new_private_tab";
                     else if (e.key === "F5" || (e.ctrlKey && e.key.toLowerCase() === "r")) action = "reload";
                     else if (e.altKey && e.key === "ArrowLeft") action = "back";
                     else if (e.altKey && e.key === "ArrowRight") action = "forward";
@@ -410,8 +446,18 @@ impl App {
 
         let lite_cache = Arc::clone(&self.lite_cache);
 
-        let view = WebViewBuilder::with_web_context(&mut self.web_context)
+        let mut builder = WebViewBuilder::with_web_context(&mut self.web_context)
             .with_bounds(content_rect(logical.width, logical.height))
+            .with_incognito(is_private);
+        if self.settings.extensions_enabled {
+            let ext_dir = resolve_extensions_dir();
+            let _ = std::fs::create_dir_all(&ext_dir);
+            builder = builder
+                .with_browser_extensions_enabled(true)
+                .with_extensions_path(ext_dir);
+        }
+
+        let view = builder
             .with_custom_protocol("lite".into(), move |_webview_id, req| {
                 let uri = req.uri().to_string();
                 let body = if let Ok(c) = lite_cache.read() {
@@ -443,6 +489,8 @@ impl App {
                         .into_bytes()
                     } else if uri.contains("about") {
                         render_about_html().into_bytes()
+                    } else if uri.contains("extensions") {
+                        render_extensions_html(c.settings.extensions_enabled).into_bytes()
                     } else {
                         b"<h1>Lite</h1><p>Unknown internal page.</p>".to_vec()
                     }
@@ -495,6 +543,7 @@ impl App {
         webview2_ext::set_default_background(&view, self.dark_mode);
         webview2_ext::apply_webview_settings(&view);
         webview2_ext::attach_navigation_guard(&view);
+        webview2_ext::attach_permission_handler(&view, id, self.proxy.clone());
         webview2_ext::attach_audio_listener(&view, id, self.proxy.clone());
         webview2_ext::attach_adblock_filter(&view, id, self.adblocker.clone(), self.proxy.clone());
         if let Some(target) = self.bench_dl.as_ref().and_then(|b| b.native_target.clone()) {
@@ -517,6 +566,12 @@ impl App {
             }
             UiToRust::NewTab { url } => {
                 let _ = self.create_tab(url, true);
+            }
+            UiToRust::NewPrivateTab { url } => {
+                let _ = self.create_private_tab(url, true);
+            }
+            UiToRust::PermissionDecision { id, allow } => {
+                webview2_ext::complete_permission_deferral(id, allow);
             }
             UiToRust::CloseTab { id } => {
                 self.close_tab_or_reopen(id);
@@ -644,7 +699,7 @@ impl App {
                     if favicon.is_some() {
                         tab.favicon = favicon;
                     }
-                    if !bounded_url.is_empty() {
+                    if !bounded_url.is_empty() && !tab.is_private {
                         storage::record_history(
                             &self.history_path,
                             &mut self.history,
@@ -719,6 +774,9 @@ impl App {
                     "focus_address" => self.focus_address_bar(),
                     "downloads" => {
                         let _ = self.create_tab(Some(String::from("lite://downloads")), true);
+                    }
+                    "new_private_tab" => {
+                        let _ = self.create_private_tab(None, true);
                     }
                     "reload" => self.handle_ui_message(UiToRust::Reload),
                     "back" => self.handle_ui_message(UiToRust::Back),
@@ -807,6 +865,17 @@ impl App {
                 } else {
                     log::warn!(
                         "Blocked unauthorized download_command IPC from tab {tab_id} ({sender_uri})"
+                    );
+                }
+            }
+            PageToRust::ExtensionCommand { action, path, name } => {
+                let is_ext_origin = sender_uri.starts_with("lite://extensions")
+                    && self.tab_manager.active_id == Some(tab_id);
+                if is_ext_origin {
+                    self.handle_extension_command(&action, path, name);
+                } else {
+                    log::warn!(
+                        "Blocked unauthorized extension_command IPC from tab {tab_id} ({sender_uri})"
                     );
                 }
             }
@@ -1512,6 +1581,78 @@ impl App {
         }
     }
 
+    pub fn handle_permission_requested(
+        &mut self,
+        id: u64,
+        tab_id: u32,
+        origin: String,
+        kind: String,
+    ) {
+        let msg = RustToUi::PermissionPrompt {
+            id,
+            tab_id,
+            origin,
+            kind,
+        };
+        if let Ok(payload) = serde_json::to_string(&msg) {
+            let _ = self
+                .chrome_view
+                .evaluate_script(&format!("window.__onRustMessage({payload});"));
+        }
+    }
+
+    pub fn handle_extension_command(
+        &mut self,
+        action: &str,
+        path: Option<String>,
+        name: Option<String>,
+    ) {
+        let ext_root = resolve_extensions_dir();
+        let _ = std::fs::create_dir_all(&ext_root);
+        match action {
+            "enable" | "disable" => {
+                self.settings.extensions_enabled = action == "enable";
+                self.settings.save(&self.settings_path);
+                if let Ok(mut c) = self.lite_cache.write() {
+                    c.settings = self.settings.clone();
+                }
+            }
+            "open_folder" => {
+                let _ = std::process::Command::new("explorer")
+                    .arg(&ext_root)
+                    .spawn();
+            }
+            "import" => {
+                if let Some(raw_path) = path {
+                    let src = PathBuf::from(raw_path.trim().trim_matches('"'));
+                    if src.is_dir() && src.join("manifest.json").is_file() {
+                        let raw_name = src
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_else(|| String::from("extension"));
+                        let safe_name = crate::downloader::state::sanitize_filename(&raw_name);
+                        let dst = ext_root.join(safe_name);
+                        if let Err(err) = copy_dir_recursive(&src, &dst) {
+                            log::warn!("Failed to import extension from {}: {err}", src.display());
+                        }
+                    } else {
+                        log::warn!("Extension import rejected (missing manifest.json): {}", src.display());
+                    }
+                }
+            }
+            "remove" => {
+                if let Some(raw_name) = name {
+                    let safe_name = crate::downloader::state::sanitize_filename(&raw_name);
+                    let target = ext_root.join(safe_name);
+                    if target.starts_with(&ext_root) && target.is_dir() {
+                        let _ = std::fs::remove_dir_all(&target);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub fn handle_downloads_updated(&mut self) {
         self.dl_active_count
             .store(self.download_manager.active_count(), Ordering::Relaxed);
@@ -1752,6 +1893,7 @@ impl App {
             .tab_manager
             .tabs
             .iter()
+            .filter(|t| !t.is_private)
             .map(|t| SavedTab {
                 id: t.id,
                 url: t.url.clone(),
@@ -1912,6 +2054,74 @@ fn resolve_downloads_dir() -> PathBuf {
     resolve_data_root().join("Downloads")
 }
 
+fn resolve_extensions_dir() -> PathBuf {
+    resolve_data_root().join("Extensions")
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let ty = entry.file_type()?;
+        let dst_path = dst.join(entry.file_name());
+        if ty.is_dir() {
+            copy_dir_recursive(&entry.path(), &dst_path)?;
+        } else {
+            std::fs::copy(entry.path(), dst_path)?;
+        }
+    }
+    Ok(())
+}
+
+fn render_extensions_html(enabled: bool) -> String {
+    let ext_dir = resolve_extensions_dir();
+    let _ = std::fs::create_dir_all(&ext_dir);
+    let mut rows = String::new();
+    if let Ok(entries) = std::fs::read_dir(&ext_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                let name = p
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                let esc = escape_html(&name);
+                let js_name = name.replace('\\', "\\\\").replace('\'', "\\'");
+                rows.push_str(&format!(
+                    "<div class='row'><span><b>{esc}</b></span>\
+                    <button class='sec' onclick=\"cmd('remove', null, '{js_name}')\">Remove</button></div>"
+                ));
+            }
+        }
+    }
+    if rows.is_empty() {
+        rows = String::from("<p style='color:#9aa0ab;'>No unpacked extensions installed yet.</p>");
+    }
+    let checked = if enabled { "checked" } else { "" };
+    let dir_esc = escape_html(&ext_dir.to_string_lossy());
+    format!(
+        "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Extensions — Lite</title>\
+        <style>body{{font-family:system-ui,'Segoe UI',sans-serif;padding:24px;background:#14161a;color:#f2f4f8;max-width:760px;margin:auto;}}\
+        .card{{background:#1e2024;border:1px solid #30343c;padding:16px;border-radius:8px;margin-bottom:16px;}}\
+        .row{{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid #2a2e36;}}\
+        input[type=text]{{width:70%;padding:8px;background:#111317;color:#f2f4f8;border:1px solid #30343c;border-radius:6px;}}\
+        button{{padding:8px 14px;border:none;border-radius:6px;background:#12a594;color:#0b1413;font-weight:600;cursor:pointer;margin-left:6px;}}\
+        button.sec{{background:#30343c;color:#f2f4f8;}}</style></head><body>\
+        <h2>Chromium / Edge Extensions</h2>\
+        <div class='card'><label style='display:flex;gap:10px;align-items:center;'>\
+        <input type='checkbox' {checked} onchange=\"cmd(this.checked ? 'enable' : 'disable')\">\
+        <span>Enable unpacked browser extensions (applies to newly opened tabs / restart)</span></label>\
+        <p style='color:#9aa0ab;font-size:12px;margin-top:8px;'>Folder: <code>{dir_esc}</code> <button class='sec' onclick=\"cmd('open_folder')\">Open Folder</button></p></div>\
+        <div class='card'><h3>Import Unpacked Extension (folder containing <code>manifest.json</code>)</h3>\
+        <input id='ext-path' type='text' placeholder='C:\\path\\to\\unpacked-extension'>\
+        <button onclick=\"cmd('import', document.getElementById('ext-path').value)\">Import</button>\
+        <p style='color:#9aa0ab;font-size:12px;margin-top:8px;'>Note: Only install extensions you trust. Unpacked folders from Chrome/Edge containing <code>manifest.json</code> are copied locally.</p></div>\
+        <div class='card'><h3>Installed Extensions</h3>{rows}</div>\
+        <script>function cmd(action, path, name){{window.ipc.postMessage(JSON.stringify({{type:'extension_command',action,path:path||null,name:name||null}}));setTimeout(()=>location.reload(),250);}}</script>\
+        </body></html>"
+    )
+}
+
 fn render_settings_html(s: &Settings, last_pws: f64, open_tabs: usize) -> String {
     format!(
         r#"<!DOCTYPE html><html><head><meta charset='utf-8'><title>Lite Settings</title>
@@ -1924,7 +2134,7 @@ button{{padding:8px 16px;border:none;border-radius:6px;background:#12a594;color:
 button.sec{{background:#3d4048;color:#f2f4f8;}}
 </style></head><body>
 <h2>Lite Browser Settings</h2>
-<div class='card'><b>Live Stats:</b> {open_tabs} open tabs | Private WS: {last_pws:.1} MB | <a href='lite://about' style='color:#12a594;text-decoration:none;'>About &amp; Licenses</a></div>
+<div class='card'><b>Live Stats:</b> {open_tabs} open tabs | Private WS: {last_pws:.1} MB | <a href='lite://extensions' style='color:#12a594;text-decoration:none;'>Extensions</a> &middot; <a href='lite://about' style='color:#12a594;text-decoration:none;'>About &amp; Licenses</a></div>
 <div class='card'>
   <h3>Memory &amp; Performance</h3>
   <label>Budget (MB) <input id='budget' type='number' value='{}'></label>

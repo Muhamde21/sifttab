@@ -9,6 +9,8 @@ use crate::tab_manager::TabInfo;
 pub enum UiToRust {
     Ready,
     NewTab { url: Option<String> },
+    NewPrivateTab { url: Option<String> },
+    PermissionDecision { id: u64, allow: bool },
     CloseTab { id: u32 },
     SwitchTab { id: u32 },
     SwitchTabNumber { num: u8 },
@@ -73,6 +75,11 @@ pub enum PageToRust {
         url: Option<String>,
         sha256: Option<String>,
     },
+    ExtensionCommand {
+        action: String,
+        path: Option<String>,
+        name: Option<String>,
+    },
 }
 
 /// State sync payload sent from Rust to the top chrome UI WebView.
@@ -95,6 +102,12 @@ pub enum RustToUi {
     },
     Suggestions {
         items: Vec<(String, String)>,
+    },
+    PermissionPrompt {
+        id: u64,
+        tab_id: u32,
+        origin: String,
+        kind: String,
     },
 }
 

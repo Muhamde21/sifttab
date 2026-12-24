@@ -1,6 +1,12 @@
 (function () {
   const tabsContainer = document.getElementById("tabs-container");
   const newTabBtn = document.getElementById("new-tab-btn");
+  const privateTabBtn = document.getElementById("private-tab-btn");
+  const permBar = document.getElementById("perm-bar");
+  const permText = document.getElementById("perm-text");
+  const permAllow = document.getElementById("perm-allow");
+  const permDeny = document.getElementById("perm-deny");
+  let activePermId = null;
   const backBtn = document.getElementById("back-btn");
   const forwardBtn = document.getElementById("forward-btn");
   const reloadBtn = document.getElementById("reload-btn");
@@ -224,10 +230,25 @@
         "Utility/Crashpad: " + r.utility_private_ws_mb + " MB | Processes: " + r.process_count;
     } else if (msg.type === "set_theme" && msg.theme) {
       document.documentElement.dataset.theme = msg.theme;
+    } else if (msg.type === "permission_prompt") {
+      activePermId = msg.id;
+      permText.textContent = (msg.origin || "This site") + " requests " + (msg.kind || "permission");
+      permBar.hidden = false;
     }
   };
 
   newTabBtn.addEventListener("click", () => send({ type: "new_tab", url: null }));
+  if (privateTabBtn) privateTabBtn.addEventListener("click", () => send({ type: "new_private_tab", url: null }));
+  if (permAllow) permAllow.addEventListener("click", () => {
+    if (activePermId !== null) send({ type: "permission_decision", id: activePermId, allow: true });
+    activePermId = null;
+    permBar.hidden = true;
+  });
+  if (permDeny) permDeny.addEventListener("click", () => {
+    if (activePermId !== null) send({ type: "permission_decision", id: activePermId, allow: false });
+    activePermId = null;
+    permBar.hidden = true;
+  });
   backBtn.addEventListener("click", () => send({ type: "back" }));
   forwardBtn.addEventListener("click", () => send({ type: "forward" }));
   reloadBtn.addEventListener("click", () => send({ type: "reload" }));

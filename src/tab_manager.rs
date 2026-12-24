@@ -15,6 +15,7 @@ pub struct TabInfo {
     pub state: String,
     pub no_sleep: bool,
     pub blocked_count: u32,
+    pub is_private: bool,
 }
 
 /// Manages open tabs, active/previous selection, and recently closed URLs (for Ctrl+Shift+T).
@@ -209,6 +210,7 @@ impl TabManager {
                 },
                 no_sleep: t.no_sleep,
                 blocked_count: t.blocked_count,
+                is_private: t.is_private,
             })
             .collect()
     }

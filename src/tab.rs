@@ -31,6 +31,7 @@ pub struct Tab {
     pub prewake_painted: bool,
     pub sleeping_pending: bool,
     pub blocked_count: u32,
+    pub is_private: bool,
     pub view: Option<WebView>,
 }
 
@@ -54,6 +55,7 @@ impl Tab {
             prewake_painted: false,
             sleeping_pending: false,
             blocked_count: 0,
+            is_private: false,
             view,
         }
     }

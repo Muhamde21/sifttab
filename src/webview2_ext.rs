@@ -6,11 +6,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use tao::event_loop::EventLoopProxy;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2, ICoreWebView2Controller2, ICoreWebView2Deferral,
-    ICoreWebView2DownloadStartingEventArgs, ICoreWebView2Profile3, ICoreWebView2Settings4,
+    ICoreWebView2DownloadStartingEventArgs, ICoreWebView2PermissionRequestedEventArgs,
+    ICoreWebView2Profile3, ICoreWebView2Settings4,
     ICoreWebView2_13, ICoreWebView2_19, ICoreWebView2_2, ICoreWebView2_3, ICoreWebView2_4,
     ICoreWebView2_8, COREWEBVIEW2_COLOR, COREWEBVIEW2_DOWNLOAD_STATE,
     COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED, COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED,
     COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    COREWEBVIEW2_PERMISSION_KIND, COREWEBVIEW2_PERMISSION_KIND_CAMERA,
+    COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ, COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION,
+    COREWEBVIEW2_PERMISSION_KIND_MICROPHONE, COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS,
+    COREWEBVIEW2_PERMISSION_STATE_ALLOW, COREWEBVIEW2_PERMISSION_STATE_DENY,
     COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BALANCED, COREWEBVIEW2_WEB_RESOURCE_CONTEXT,
     COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
     COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT,
@@ -20,7 +25,8 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
 use webview2_com::{
     take_pwstr, DownloadStartingEventHandler, GetCookiesCompletedHandler,
     IsDocumentPlayingAudioChangedEventHandler, NavigationStartingEventHandler,
-    StateChangedEventHandler, TrySuspendCompletedHandler, WebResourceRequestedEventHandler,
+    PermissionRequestedEventHandler, StateChangedEventHandler, TrySuspendCompletedHandler,
+    WebResourceRequestedEventHandler,
 };
 use windows_core::{w, Interface, HSTRING, PWSTR};
 use wry::{WebView, WebViewExtWindows};
@@ -585,5 +591,98 @@ pub fn attach_navigation_guard(view: &WebView) {
     let mut token = 0i64;
     unsafe {
         let _ = core.add_NavigationStarting(&handler, &mut token);
+    }
+}
+
+struct PendingPermission {
+    args: ICoreWebView2PermissionRequestedEventArgs,
+    deferral: ICoreWebView2Deferral,
+}
+
+thread_local! {
+    static PENDING_PERMISSIONS: RefCell<HashMap<u64, PendingPermission>> = RefCell::new(HashMap::new());
+}
+static NEXT_PERMISSION_ID: AtomicU64 = AtomicU64::new(1);
+
+fn permission_kind_label(kind: COREWEBVIEW2_PERMISSION_KIND) -> &'static str {
+    if kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE {
+        "Microphone"
+    } else if kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA {
+        "Camera"
+    } else if kind == COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION {
+        "Location"
+    } else if kind == COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS {
+        "Notifications"
+    } else if kind == COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ {
+        "Clipboard"
+    } else {
+        "Device Permission"
+    }
+}
+
+/// Intercepts WebView2 `PermissionRequested` events and defers them until the user decides in UI.
+pub fn attach_permission_handler(
+    view: &WebView,
+    tab_id: u32,
+    proxy: EventLoopProxy<UserEvent>,
+) {
+    let Some(core) = core_webview2(view) else {
+        return;
+    };
+    let handler = PermissionRequestedEventHandler::create(Box::new(move |_sender, args| {
+        let Some(args) = args.as_ref() else {
+            return Ok(());
+        };
+        let mut uri_ptr = PWSTR::null();
+        let origin = if unsafe { args.Uri(&mut uri_ptr) }.is_ok() {
+            take_pwstr(uri_ptr)
+        } else {
+            String::from("Unknown site")
+        };
+        let mut kind = COREWEBVIEW2_PERMISSION_KIND(0);
+        let _ = unsafe { args.PermissionKind(&mut kind) };
+        let kind_label = permission_kind_label(kind).to_string();
+
+        let Ok(deferral) = (unsafe { args.GetDeferral() }) else {
+            let _ = unsafe { args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY) };
+            return Ok(());
+        };
+        let perm_id = NEXT_PERMISSION_ID.fetch_add(1, Ordering::Relaxed);
+        PENDING_PERMISSIONS.with(|m| {
+            m.borrow_mut().insert(
+                perm_id,
+                PendingPermission {
+                    args: args.clone(),
+                    deferral,
+                },
+            );
+        });
+        let _ = proxy.send_event(UserEvent::PermissionRequested {
+            id: perm_id,
+            tab_id,
+            origin,
+            kind: kind_label,
+        });
+        Ok(())
+    }));
+    let mut token = 0i64;
+    unsafe {
+        let _ = core.add_PermissionRequested(&handler, &mut token);
+    }
+}
+
+/// Resolves a deferred `PermissionRequested` prompt on the STA UI thread.
+pub fn complete_permission_deferral(perm_id: u64, allow: bool) {
+    let pending = PENDING_PERMISSIONS.with(|m| m.borrow_mut().remove(&perm_id));
+    if let Some(p) = pending {
+        let state = if allow {
+            COREWEBVIEW2_PERMISSION_STATE_ALLOW
+        } else {
+            COREWEBVIEW2_PERMISSION_STATE_DENY
+        };
+        unsafe {
+            let _ = p.args.SetState(state);
+            let _ = p.deferral.Complete();
+        }
     }
 }
