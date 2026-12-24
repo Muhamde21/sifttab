@@ -18,6 +18,7 @@ pub enum UiToRust {
     PrintToPdf,
     DismissUpdate { version: String },
     OpenUpdateUrl { url: String },
+    ReorderTabs { ids: Vec<u32> },
     CloseTab { id: u32 },
     SwitchTab { id: u32 },
     SwitchTabNumber { num: u8 },
@@ -74,6 +75,27 @@ pub enum PageToRust {
         download_connections: usize,
         max_concurrent_downloads: usize,
         download_speed_limit_kbps: u64,
+        #[serde(default)]
+        ram_saver_mode: bool,
+        #[serde(default)]
+        clear_on_exit: bool,
+        #[serde(default = "default_true")]
+        strip_tracking_params: bool,
+        #[serde(default = "default_true")]
+        https_only: bool,
+        #[serde(default = "default_cache_cap")]
+        auto_cache_cap_mb: u64,
+        #[serde(default = "default_true")]
+        update_check_enabled: bool,
+        #[serde(default)]
+        sleep_whitelist: String,
+        #[serde(default)]
+        sleep_blacklist: String,
+        #[serde(default = "default_lang")]
+        ui_lang: String,
+    },
+    OpenBgLink {
+        url: String,
     },
     ResetSettings,
     DownloadCommand {
@@ -101,6 +123,7 @@ pub enum RustToUi {
         active_bookmarked: bool,
         performance_mode: bool,
         active_downloads: usize,
+        ui_lang: String,
     },
     FocusAddressBar,
     MemoryUpdate {
@@ -133,6 +156,9 @@ pub fn normalize_address_input_with_engine(raw: &str, engine: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return String::from("lite://newtab");
+    }
+    if let Some(rest) = trimmed.strip_prefix("sift://") {
+        return format!("lite://{rest}");
     }
     if trimmed.starts_with("http://")
         || trimmed.starts_with("https://")
@@ -186,8 +212,21 @@ pub fn is_safe_navigation_url(url: &str) -> bool {
     lower.starts_with("https://")
         || lower.starts_with("http://")
         || lower.starts_with("lite://")
+        || lower.starts_with("sift://")
         || lower == "about:blank"
         || lower.starts_with("data:text/html")
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_cache_cap() -> u64 {
+    150
+}
+
+fn default_lang() -> String {
+    String::from("en")
 }
 
 #[cfg(test)]

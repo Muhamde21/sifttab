@@ -53,15 +53,21 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release
-      - name: Package Linux binary + SHA-256
+      - name: Package Linux binary + portable tarball + SHA-256
         run: |
           cp target/release/sifttab sifttab-linux-x86_64
-          sha256sum sifttab-linux-x86_64 > linux-sha256.txt
+          mkdir -p pkg/sifttab
+          cp target/release/sifttab pkg/sifttab/
+          cp assets/lite-icon.svg pkg/sifttab/sifttab.svg
+          cp scripts/install.sh LICENSE-MIT LICENSE-APACHE README.md pkg/sifttab/
+          tar -czf sifttab-linux-x86_64.tar.gz -C pkg sifttab
+          sha256sum sifttab-linux-x86_64 sifttab-linux-x86_64.tar.gz > linux-sha256.txt
       - uses: actions/upload-artifact@v4
         with:
           name: linux-bin
           path: |
             sifttab-linux-x86_64
+            sifttab-linux-x86_64.tar.gz
             linux-sha256.txt
 
   publish:

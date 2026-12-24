@@ -422,6 +422,16 @@ impl App {
                     }
                 });
                 window.addEventListener("load", sendMeta);
+                window.addEventListener("auxclick", (e) => {
+                    if (e.button !== 1) return;
+                    const a = e.target && e.target.closest ? e.target.closest("a[href]") : null;
+                    if (!a) return;
+                    const href = a.href || "";
+                    if ((href.startsWith("http://") || href.startsWith("https://")) && post) {
+                        e.preventDefault();
+                        try { post(JSON.stringify({ type: "open_bg_link", url: href })); } catch (_) {}
+                    }
+                }, true);
                 window.addEventListener("keydown", (e) => {
                     let action = null;
                     let num = null;
@@ -631,6 +641,18 @@ impl App {
                     let _ = self.create_tab(Some(url), true);
                 }
             }
+            UiToRust::ReorderTabs { ids } => {
+                let mut reordered = Vec::with_capacity(self.tab_manager.tabs.len());
+                for id in ids {
+                    if let Some(pos) = self.tab_manager.tabs.iter().position(|t| t.id == id) {
+                        reordered.push(self.tab_manager.tabs.remove(pos));
+                    }
+                }
+                reordered.append(&mut self.tab_manager.tabs);
+                self.tab_manager.tabs = reordered;
+                self.session_dirty = true;
+                self.sync_ui();
+            }
             UiToRust::PrintToPdf => {
                 if let Some(active) = self.tab_manager.active() {
                     if let Some(ref view) = active.view {
@@ -655,7 +677,28 @@ impl App {
                 self.close_tab_or_reopen(id);
             }
             UiToRust::SwitchTab { id } => {
+                let prev_id = self.tab_manager.active_id;
                 if self.tab_manager.switch_to(id) {
+                    if let Some(pid) = prev_id.filter(|p| *p != id) {
+                        let should_sleep = self
+                            .tab_manager
+                            .tabs
+                            .iter()
+                            .find(|t| t.id == pid)
+                            .map(|t| {
+                                !t.no_sleep
+                                    && !self.settings.is_sleep_whitelisted(&t.url)
+                                    && self.settings.is_sleep_blacklisted(&t.url)
+                                    && !self.download_manager.is_tab_active_download(pid)
+                            })
+                            .unwrap_or(false);
+                        if should_sleep {
+                            if let Some(pt) = self.tab_manager.get_mut(pid) {
+                                pt.view = None;
+                                pt.state = TabState::Sleeping;
+                            }
+                        }
+                    }
                     self.wake_if_sleeping(id);
                     self.session_dirty = true;
                     self.sync_ui();
@@ -889,6 +932,15 @@ impl App {
                 download_connections,
                 max_concurrent_downloads,
                 download_speed_limit_kbps,
+                ram_saver_mode,
+                clear_on_exit,
+                strip_tracking_params,
+                https_only,
+                auto_cache_cap_mb,
+                update_check_enabled,
+                sleep_whitelist,
+                sleep_blacklist,
+                ui_lang,
             } => {
                 let is_settings_origin = sender_uri.starts_with("lite://settings")
                     && self.tab_manager.active_id == Some(tab_id);
@@ -905,6 +957,28 @@ impl App {
                     self.settings.download_connections = download_connections.clamp(1, 8);
                     self.settings.max_concurrent_downloads = max_concurrent_downloads.clamp(1, 6);
                     self.settings.download_speed_limit_kbps = download_speed_limit_kbps;
+                    self.settings.ram_saver_mode = ram_saver_mode;
+                    self.settings.clear_on_exit = clear_on_exit;
+                    self.settings.strip_tracking_params = strip_tracking_params;
+                    self.settings.https_only = https_only;
+                    self.settings.auto_cache_cap_mb = auto_cache_cap_mb.clamp(50, 4096);
+                    self.settings.update_check_enabled = update_check_enabled;
+                    self.settings.sleep_whitelist = sleep_whitelist
+                        .split(',')
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    self.settings.sleep_blacklist = sleep_blacklist
+                        .split(',')
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    self.settings.ui_lang = if ui_lang == "ar" {
+                        String::from("ar")
+                    } else {
+                        String::from("en")
+                    };
+                    webview2_ext::set_ram_saver_enabled(ram_saver_mode);
                     self.download_manager.update_config(DownloaderConfig {
                         connections: self.settings.download_connections,
                         max_concurrent: self.settings.max_concurrent_downloads,
@@ -920,6 +994,11 @@ impl App {
                     log::warn!(
                         "Blocked unauthorized save_settings IPC from tab {tab_id} ({sender_uri})"
                     );
+                }
+            }
+            PageToRust::OpenBgLink { url } => {
+                if crate::ipc::is_allowed_external_new_tab(&url) {
+                    let _ = self.create_tab(Some(url), false);
                 }
             }
             PageToRust::ResetSettings => {
@@ -1717,6 +1796,7 @@ impl App {
             .filter(|t| {
                 Some(t.id) != active_id
                     && !t.no_sleep
+                    && !self.settings.is_sleep_whitelisted(&t.url)
                     && t.state != TabState::Sleeping
                     && !self.download_manager.is_tab_active_download(t.id)
             })
@@ -2059,6 +2139,11 @@ impl App {
 
     pub fn shutdown(&mut self) {
         self.download_manager.shutdown();
+        if self.settings.clear_on_exit {
+            self.history.clear();
+            let _ = std::fs::remove_file(&self.history_path);
+        }
+        enforce_cache_cap(&self.cache_dir, self.settings.auto_cache_cap_mb);
         self.save_session_now();
         snapshot::cleanup_all_snapshots(&self.cache_dir);
     }
@@ -2165,6 +2250,7 @@ impl App {
             active_bookmarked,
             performance_mode: self.settings.performance_mode,
             active_downloads,
+            ui_lang: self.settings.ui_lang.clone(),
         };
         if let Ok(json) = serde_json::to_string(&payload) {
             let _ = self
@@ -2345,14 +2431,51 @@ fn render_extensions_html(enabled: bool) -> String {
     )
 }
 
+fn enforce_cache_cap(cache_dir: &Path, cap_mb: u64) {
+    let cap_bytes = cap_mb.saturating_mul(1024 * 1024);
+    let Ok(entries) = std::fs::read_dir(cache_dir) else {
+        return;
+    };
+    let mut files: Vec<(PathBuf, u64, std::time::SystemTime)> = entries
+        .flatten()
+        .filter_map(|e| {
+            let meta = e.metadata().ok()?;
+            if meta.is_file() {
+                Some((
+                    e.path(),
+                    meta.len(),
+                    meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+                ))
+            } else {
+                None
+            }
+        })
+        .collect();
+    let mut total: u64 = files.iter().map(|(_, len, _)| *len).sum();
+    if total <= cap_bytes {
+        return;
+    }
+    files.sort_by_key(|(_, _, m)| *m);
+    for (p, len, _) in files {
+        if total <= cap_bytes {
+            break;
+        }
+        if std::fs::remove_file(&p).is_ok() {
+            total = total.saturating_sub(len);
+        }
+    }
+}
+
 fn render_settings_html(s: &Settings, last_pws: f64, open_tabs: usize) -> String {
+    let wl = escape_html(&s.sleep_whitelist.join(", "));
+    let bl = escape_html(&s.sleep_blacklist.join(", "));
     format!(
-        r#"<!DOCTYPE html><html><head><meta charset='utf-8'><title>Lite Settings</title>
+        r#"<!DOCTYPE html><html><head><meta charset='utf-8'><title>SiftTab Settings</title>
 <style>
-body{{font-family:'Segoe UI',sans-serif;padding:24px;background:#1e2024;color:#f2f4f8;max-width:680px;margin:auto;}}
-h2{{margin-bottom:16px;}} .card{{background:#2b2d32;padding:16px;border-radius:10px;margin-bottom:16px;}}
-label{{display:flex;justify-content:space-between;align-items:center;margin:8px 0;font-size:14px;}}
-input,select{{background:#1e2024;color:#f2f4f8;border:1px solid #3d4048;border-radius:6px;padding:4px 8px;width:140px;}}
+body{{font-family:system-ui,'Segoe UI',sans-serif;padding:24px;background:#14161a;color:#f2f4f8;max-width:720px;margin:auto;}}
+h2{{margin-bottom:16px;}} .card{{background:#1e2024;border:1px solid #30343c;padding:16px;border-radius:10px;margin-bottom:16px;}}
+label{{display:flex;justify-content:space-between;align-items:center;margin:8px 0;font-size:14px;gap:12px;}}
+input,select{{background:#14161a;color:#f2f4f8;border:1px solid #3d4048;border-radius:6px;padding:4px 8px;width:180px;}}
 button{{padding:8px 16px;border:none;border-radius:6px;background:#12a594;color:#0b1413;font-weight:600;cursor:pointer;margin-right:8px;}}
 button.sec{{background:#3d4048;color:#f2f4f8;}}
 </style></head><body>
@@ -2366,14 +2489,26 @@ button.sec{{background:#3d4048;color:#f2f4f8;}}
   <label>Max Live Tabs <input id='max_live' type='number' value='{}'></label>
   <label>Max Suspended Tabs <input id='max_susp' type='number' value='{}'></label>
   <label>Idle Suspend (sec) <input id='idle' type='number' value='{}'></label>
+  <label>RAM Saver Mode (block heavy media/images/fonts) <input id='ram_saver' type='checkbox' {} style='width:auto'></label>
+  <label>Never Sleep Domains (comma separated) <input id='sleep_wl' type='text' value='{wl}' placeholder='web.whatsapp.com, youtube.com'></label>
+  <label>Immediate Sleep Domains (comma separated) <input id='sleep_bl' type='text' value='{bl}' placeholder='news.example.com'></label>
+  <label>Auto Cache Cap (MB) <input id='cache_cap' type='number' min='50' max='4096' value='{}'></label>
 </div>
 <div class='card'>
-  <h3>Privacy &amp; General</h3>
+  <h3>Privacy, Updates &amp; Language</h3>
   <label>Performance Mode (no animations) <input id='perf' type='checkbox' {} style='width:auto'></label>
   <label>Adblock Enabled <input id='adblock' type='checkbox' {} style='width:auto'></label>
+  <label>HTTPS-Only Upgrade <input id='https_only' type='checkbox' {} style='width:auto'></label>
+  <label>Strip Tracking Params (utm_*, fbclid, gclid) <input id='strip_trk' type='checkbox' {} style='width:auto'></label>
+  <label>Clear History on Exit <input id='clear_exit' type='checkbox' {} style='width:auto'></label>
+  <label>Check GitHub Updates on Startup <input id='upd_chk' type='checkbox' {} style='width:auto'></label>
   <label>Download Connections (1–8) <input id='dl_conns' type='number' min='1' max='8' value='{}'></label>
   <label>Max Concurrent Downloads (1–6) <input id='dl_conc' type='number' min='1' max='6' value='{}'></label>
   <label>Download Speed Limit (KB/s, 0=none) <input id='dl_limit' type='number' min='0' value='{}'></label>
+  <label>UI Language <select id='ui_lang'>
+    <option value='en'>English (LTR)</option>
+    <option value='ar'>العربية (RTL)</option>
+  </select></label>
   <label>Search Engine <select id='engine'>
     <option value='duckduckgo'>DuckDuckGo</option>
     <option value='google'>Google</option>
@@ -2386,6 +2521,7 @@ button.sec{{background:#3d4048;color:#f2f4f8;}}
 <span id='msg'></span>
 <script>
 document.getElementById('engine').value = '{}';
+document.getElementById('ui_lang').value = '{}';
 function save() {{
   window.ipc.postMessage(JSON.stringify({{
     type:'save_settings',
@@ -2400,7 +2536,16 @@ function save() {{
     performance_mode: document.getElementById('perf').checked,
     download_connections: +document.getElementById('dl_conns').value,
     max_concurrent_downloads: +document.getElementById('dl_conc').value,
-    download_speed_limit_kbps: +document.getElementById('dl_limit').value
+    download_speed_limit_kbps: +document.getElementById('dl_limit').value,
+    ram_saver_mode: document.getElementById('ram_saver').checked,
+    clear_on_exit: document.getElementById('clear_exit').checked,
+    strip_tracking_params: document.getElementById('strip_trk').checked,
+    https_only: document.getElementById('https_only').checked,
+    auto_cache_cap_mb: +document.getElementById('cache_cap').value,
+    update_check_enabled: document.getElementById('upd_chk').checked,
+    sleep_whitelist: document.getElementById('sleep_wl').value,
+    sleep_blacklist: document.getElementById('sleep_bl').value,
+    ui_lang: document.getElementById('ui_lang').value
   }}));
   document.getElementById('msg').textContent = 'Saved!';
 }}
@@ -2415,12 +2560,19 @@ function reset() {{
         s.max_live,
         s.max_suspended,
         s.idle_suspend_secs,
+        if s.ram_saver_mode { "checked" } else { "" },
+        s.auto_cache_cap_mb,
         if s.performance_mode { "checked" } else { "" },
         if s.adblock_enabled { "checked" } else { "" },
+        if s.https_only { "checked" } else { "" },
+        if s.strip_tracking_params { "checked" } else { "" },
+        if s.clear_on_exit { "checked" } else { "" },
+        if s.update_check_enabled { "checked" } else { "" },
         s.download_connections,
         s.max_concurrent_downloads,
         s.download_speed_limit_kbps,
-        s.search_engine
+        s.search_engine,
+        s.ui_lang
     )
 }
 

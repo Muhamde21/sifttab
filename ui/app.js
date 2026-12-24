@@ -179,6 +179,24 @@
       let rec = tabNodes.get(tab.id);
       if (!rec) {
         rec = createTabNode(tab);
+        rec.el.draggable = true;
+        rec.el.dataset.tabId = String(tab.id);
+        rec.el.addEventListener("dragstart", (e) => {
+          e.dataTransfer.setData("text/plain", String(tab.id));
+        });
+        rec.el.addEventListener("dragover", (e) => e.preventDefault());
+        rec.el.addEventListener("drop", (e) => {
+          e.preventDefault();
+          const draggedId = Number(e.dataTransfer.getData("text/plain"));
+          if (!draggedId || draggedId === tab.id) return;
+          const ids = Array.from(tabsContainer.children).map((el) => Number(el.dataset.tabId)).filter(Boolean);
+          const from = ids.indexOf(draggedId);
+          const to = ids.indexOf(tab.id);
+          if (from < 0 || to < 0) return;
+          ids.splice(from, 1);
+          ids.splice(to, 0, draggedId);
+          send({ type: "reorder_tabs", ids });
+        });
         tabNodes.set(tab.id, rec);
       }
       updateTabNode(rec, tab);
@@ -192,6 +210,7 @@
   window.__onRustMessage = function (msg) {
     if (msg.type === "sync_state") {
       document.documentElement.dataset.perf = msg.performance_mode ? "on" : "off";
+      document.documentElement.dir = msg.ui_lang === "ar" ? "rtl" : "ltr";
       syncTabsIncremental(msg.tabs || []);
       if (document.activeElement !== addressInput) {
         addressInput.value = msg.active_url || "";

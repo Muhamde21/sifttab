@@ -3,7 +3,13 @@ mod platform_win {
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+static RAM_SAVER_ENABLED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_ram_saver_enabled(enabled: bool) {
+    RAM_SAVER_ENABLED.store(enabled, Ordering::Relaxed);
+}
 
 use tao::event_loop::EventLoopProxy;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
@@ -209,7 +215,10 @@ pub fn attach_adblock_filter(
             _ => "other",
         };
 
-        if adblocker.should_block(&url, &source_url, req_type) {
+        let ram_saver_block = RAM_SAVER_ENABLED.load(Ordering::Relaxed)
+            && matches!(ctx.0, 2 | 3 | 6); // MEDIA/IMAGE/FONT heavy resources
+
+        if ram_saver_block || adblocker.should_block(&url, &source_url, req_type) {
             if let Ok(wv2) = core.cast::<ICoreWebView2_2>() {
                 if let Ok(env) = unsafe { wv2.Environment() } {
                     if let Ok(resp) =
@@ -803,6 +812,8 @@ mod platform_linux {
     }
 
     pub fn complete_permission_deferral(_perm_id: u64, _allow: bool) {}
+
+    pub fn set_ram_saver_enabled(_enabled: bool) {}
 }
 
 #[cfg(not(windows))]

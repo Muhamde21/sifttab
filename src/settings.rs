@@ -33,6 +33,7 @@ pub struct Settings {
     pub auto_cache_cap_mb: u64,
     pub update_check_enabled: bool,
     pub skipped_update_version: Option<String>,
+    pub ui_lang: String,
 }
 
 impl Default for Settings {
@@ -67,6 +68,7 @@ impl Default for Settings {
             auto_cache_cap_mb: 150,
             update_check_enabled: true,
             skipped_update_version: None,
+            ui_lang: String::from("en"),
         }
     }
 }
@@ -99,5 +101,19 @@ impl Settings {
             let _ = fs::write(path, json);
         }
         defaults
+    }
+
+    pub fn is_sleep_whitelisted(&self, url: &str) -> bool {
+        let lower = url.to_ascii_lowercase();
+        self.sleep_whitelist
+            .iter()
+            .any(|d| !d.trim().is_empty() && lower.contains(&d.trim().to_ascii_lowercase()))
+    }
+
+    pub fn is_sleep_blacklisted(&self, url: &str) -> bool {
+        let lower = url.to_ascii_lowercase();
+        self.sleep_blacklist
+            .iter()
+            .any(|d| !d.trim().is_empty() && lower.contains(&d.trim().to_ascii_lowercase()))
     }
 }
