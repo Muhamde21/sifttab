@@ -46,22 +46,27 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install WebKitGTK & GTK dependencies
+      - name: Install WebKitGTK, GTK & packaging dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev pkg-config
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev pkg-config rpm fuse file
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release
-      - name: Package Linux binary + tarball + .deb + SHA-256
+      - name: Package Linux binary + tarball + .deb + .rpm + AppImage + SHA-256
         run: |
+          set -e
+          VER="${GITHUB_REF_NAME#v}"
           cp target/release/sifttab sifttab-linux-x86_64
+
+          # Portable tarball
           mkdir -p pkg/sifttab
           cp target/release/sifttab pkg/sifttab/
           cp assets/lite-icon.svg pkg/sifttab/sifttab.svg
           cp scripts/install.sh LICENSE-MIT LICENSE-APACHE README.md pkg/sifttab/
           tar -czf sifttab-linux-x86_64.tar.gz -C pkg sifttab
-          VER="${GITHUB_REF_NAME#v}"
+
+          # Debian/Ubuntu .deb
           mkdir -p deb/DEBIAN deb/usr/bin deb/usr/share/applications deb/usr/share/icons/hicolor/scalable/apps
           cp target/release/sifttab deb/usr/bin/sifttab
           chmod 755 deb/usr/bin/sifttab
@@ -69,7 +74,45 @@ jobs:
           printf '[Desktop Entry]\nName=SiftTab\nComment=Ultra-light web browser\nExec=/usr/bin/sifttab %%U\nIcon=sifttab\nTerminal=false\nType=Application\nCategories=Network;WebBrowser;\n' > deb/usr/share/applications/sifttab.desktop
           printf 'Package: sifttab\nVersion: %s\nArchitecture: amd64\nMaintainer: Muhamde21\nDepends: libwebkit2gtk-4.1-0, libgtk-3-0, librsvg2-2\nDescription: Ultra-light Windows & Linux web browser built with Rust\n' "$VER" > deb/DEBIAN/control
           dpkg-deb --build deb "sifttab_${VER}_amd64.deb"
-          sha256sum sifttab-linux-x86_64 sifttab-linux-x86_64.tar.gz "sifttab_${VER}_amd64.deb" > linux-sha256.txt
+
+          # Fedora/RHEL .rpm
+          mkdir -p ~/rpmbuild/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
+          cat > ~/rpmbuild/SPECS/sifttab.spec <<SPEC
+          Name:           sifttab
+          Version:        ${VER}
+          Release:        1%{?dist}
+          Summary:        Ultra-light Windows & Linux web browser built with Rust
+          License:        MIT OR Apache-2.0
+          Requires:       webkit2gtk4.1 gtk3 librsvg2
+          %description
+          SiftTab is an ultra-lightweight web browser built with Rust and WebKitGTK.
+          %install
+          mkdir -p %{buildroot}/usr/bin %{buildroot}/usr/share/applications %{buildroot}/usr/share/icons/hicolor/scalable/apps
+          cp ${PWD}/target/release/sifttab %{buildroot}/usr/bin/sifttab
+          cp ${PWD}/assets/lite-icon.svg %{buildroot}/usr/share/icons/hicolor/scalable/apps/sifttab.svg
+          cp ${PWD}/deb/usr/share/applications/sifttab.desktop %{buildroot}/usr/share/applications/sifttab.desktop
+          %files
+          /usr/bin/sifttab
+          /usr/share/applications/sifttab.desktop
+          /usr/share/icons/hicolor/scalable/apps/sifttab.svg
+          SPEC
+          rpmbuild -bb --define "_build_id_links none" ~/rpmbuild/SPECS/sifttab.spec
+          cp ~/rpmbuild/RPMS/x86_64/*.rpm "./sifttab-${VER}-1.x86_64.rpm"
+
+          # Universal AppImage
+          mkdir -p AppDir/usr/bin AppDir/usr/share/icons/hicolor/scalable/apps
+          cp target/release/sifttab AppDir/usr/bin/sifttab
+          chmod 755 AppDir/usr/bin/sifttab
+          cp assets/lite-icon.svg AppDir/sifttab.svg
+          cp assets/lite-icon.svg AppDir/usr/share/icons/hicolor/scalable/apps/sifttab.svg
+          cp deb/usr/share/applications/sifttab.desktop AppDir/sifttab.desktop
+          printf '#!/bin/sh\nHERE="$(dirname "$(readlink -f "$0")")"\nexec "$HERE/usr/bin/sifttab" "$@"\n' > AppDir/AppRun
+          chmod 755 AppDir/AppRun
+          curl -fsSL "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage" -o /tmp/appimagetool
+          chmod +x /tmp/appimagetool
+          APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 /tmp/appimagetool AppDir "SiftTab-${VER}-x86_64.AppImage"
+
+          sha256sum sifttab-linux-x86_64 sifttab-linux-x86_64.tar.gz "sifttab_${VER}_amd64.deb" "sifttab-${VER}-1.x86_64.rpm" "SiftTab-${VER}-x86_64.AppImage" > linux-sha256.txt
       - uses: actions/upload-artifact@v4
         with:
           name: linux-bin
@@ -77,6 +120,8 @@ jobs:
             sifttab-linux-x86_64
             sifttab-linux-x86_64.tar.gz
             sifttab_*_amd64.deb
+            sifttab-*-1.x86_64.rpm
+            SiftTab-*-x86_64.AppImage
             linux-sha256.txt
 
   publish:
