@@ -53,7 +53,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release
-      - name: Package Linux binary + portable tarball + SHA-256
+      - name: Package Linux binary + tarball + .deb + SHA-256
         run: |
           cp target/release/sifttab sifttab-linux-x86_64
           mkdir -p pkg/sifttab
@@ -61,13 +61,22 @@ jobs:
           cp assets/lite-icon.svg pkg/sifttab/sifttab.svg
           cp scripts/install.sh LICENSE-MIT LICENSE-APACHE README.md pkg/sifttab/
           tar -czf sifttab-linux-x86_64.tar.gz -C pkg sifttab
-          sha256sum sifttab-linux-x86_64 sifttab-linux-x86_64.tar.gz > linux-sha256.txt
+          VER="${GITHUB_REF_NAME#v}"
+          mkdir -p deb/DEBIAN deb/usr/bin deb/usr/share/applications deb/usr/share/icons/hicolor/scalable/apps
+          cp target/release/sifttab deb/usr/bin/sifttab
+          chmod 755 deb/usr/bin/sifttab
+          cp assets/lite-icon.svg deb/usr/share/icons/hicolor/scalable/apps/sifttab.svg
+          printf '[Desktop Entry]\nName=SiftTab\nComment=Ultra-light web browser\nExec=/usr/bin/sifttab %%U\nIcon=sifttab\nTerminal=false\nType=Application\nCategories=Network;WebBrowser;\n' > deb/usr/share/applications/sifttab.desktop
+          printf 'Package: sifttab\nVersion: %s\nArchitecture: amd64\nMaintainer: Muhamde21\nDepends: libwebkit2gtk-4.1-0, libgtk-3-0, librsvg2-2\nDescription: Ultra-light Windows & Linux web browser built with Rust\n' "$VER" > deb/DEBIAN/control
+          dpkg-deb --build deb "sifttab_${VER}_amd64.deb"
+          sha256sum sifttab-linux-x86_64 sifttab-linux-x86_64.tar.gz "sifttab_${VER}_amd64.deb" > linux-sha256.txt
       - uses: actions/upload-artifact@v4
         with:
           name: linux-bin
           path: |
             sifttab-linux-x86_64
             sifttab-linux-x86_64.tar.gz
+            sifttab_*_amd64.deb
             linux-sha256.txt
 
   publish:

@@ -673,6 +673,32 @@ impl App {
                 self.chrome_extra_h = extra_h.min(120);
                 self.resize();
             }
+            UiToRust::ToggleMuteTab { id } => {
+                if let Some(tab) = self.tab_manager.get_mut(id) {
+                    tab.muted = !tab.muted;
+                    let muted = tab.muted;
+                    if let Some(ref view) = tab.view {
+                        let _ = webview2_ext::set_muted(view, muted);
+                    }
+                    self.sync_ui();
+                }
+            }
+            UiToRust::ToggleFullscreen => {
+                let next = self.window.fullscreen().is_none();
+                if next {
+                    self.window
+                        .set_fullscreen(Some(tao::window::Fullscreen::Borderless(None)));
+                } else {
+                    self.window.set_fullscreen(None);
+                }
+            }
+            UiToRust::OpenDevTools => {
+                if let Some(active) = self.tab_manager.active() {
+                    if let Some(ref view) = active.view {
+                        webview2_ext::open_devtools(view);
+                    }
+                }
+            }
             UiToRust::PrintToPdf => {
                 if let Some(active) = self.tab_manager.active() {
                     if let Some(ref view) = active.view {
@@ -743,6 +769,13 @@ impl App {
                 }
                 if self.settings.strip_tracking_params {
                     url = storage::strip_tracking_params(&url);
+                }
+                if crate::ipc::is_homograph_spoof(&url) {
+                    self.emit_download_toast(
+                        "blocked",
+                        "Possible Phishing / Homograph URL",
+                        "This domain uses mixed-script or punycode characters.",
+                    );
                 }
                 let tab_info = self.tab_manager.active_id.and_then(|id| {
                     self.tab_manager.get_mut(id).map(|active| {
@@ -952,6 +985,11 @@ impl App {
                                 .chrome_view
                                 .evaluate_script(&format!("window.__onRustMessage({p});"));
                         }
+                    }
+                    "fullscreen" => self.handle_ui_message(UiToRust::ToggleFullscreen),
+                    "devtools" => self.handle_ui_message(UiToRust::OpenDevTools),
+                    "bookmarks_bar" => {
+                        let _ = self.create_tab(Some(String::from("lite://bookmarks")), true);
                     }
                     "reload" => self.handle_ui_message(UiToRust::Reload),
                     "back" => self.handle_ui_message(UiToRust::Back),

@@ -129,6 +129,26 @@
     return { el, stateDot, iconSlot, title, lastFavicon: null, clearHoverTimer };
   }
 
+  function ensureMuteBtn(rec, tab) {
+    if (!rec.muteBtn) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "tab-mute";
+      btn.style.cssText = "border:none;background:transparent;color:inherit;cursor:pointer;font-size:11px;padding:0 2px;line-height:1;";
+      btn.addEventListener("mousedown", (e) => e.stopPropagation());
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        send({ type: "toggle_mute_tab", id: Number(rec.el.dataset.id) });
+      });
+      rec.el.insertBefore(btn, rec.el.querySelector(".tab-close"));
+      rec.muteBtn = btn;
+    }
+    const show = !!(tab.muted || tab.no_sleep);
+    rec.muteBtn.hidden = !show;
+    rec.muteBtn.textContent = tab.muted ? "🔇" : "🔊";
+    rec.muteBtn.title = tab.muted ? "Unmute tab" : "Mute tab";
+  }
+
   function updateTabNode(rec, tab) {
     const state = tab.state || "live";
     rec.el.dataset.state = state;
@@ -155,6 +175,7 @@
     if (rec.title.textContent !== nextTitle) {
       rec.title.textContent = nextTitle;
     }
+    ensureMuteBtn(rec, tab);
 
     const nextTooltip =
       (tab.title || tab.url) +
@@ -443,7 +464,13 @@
   });
 
   window.addEventListener("keydown", (e) => {
-    if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key >= "1" && e.key <= "9") {
+    if (e.key === "F11") {
+      e.preventDefault();
+      send({ type: "toggle_fullscreen" });
+    } else if (e.key === "F12") {
+      e.preventDefault();
+      send({ type: "open_dev_tools" });
+    } else if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key >= "1" && e.key <= "9") {
       e.preventDefault();
       send({ type: "switch_tab_number", num: parseInt(e.key, 10) });
     } else if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === "t") {

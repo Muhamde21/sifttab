@@ -735,14 +735,20 @@ pub fn attach_accelerator_guard(view: &WebView, tab_id: u32, proxy: EventLoopPro
         }
         let ctrl = unsafe { GetKeyState(0x11) } < 0;
         let shift = unsafe { GetKeyState(0x10) } < 0;
-        if !ctrl {
-            return Ok(());
-        }
-        let action = match (vk, shift) {
-            (0x4A, false) => Some("downloads"),      // Ctrl+J
-            (0x4B, false) => Some("quick_switcher"), // Ctrl+K
-            (0x4E, true) => Some("new_private_tab"), // Ctrl+Shift+N
-            _ => None,
+        let action = if vk == 0x7A {
+            Some("fullscreen") // F11
+        } else if vk == 0x7B {
+            Some("devtools") // F12
+        } else if ctrl {
+            match (vk, shift) {
+                (0x4A, false) => Some("downloads"),      // Ctrl+J
+                (0x4B, false) => Some("quick_switcher"), // Ctrl+K
+                (0x4E, true) => Some("new_private_tab"), // Ctrl+Shift+N
+                (0x42, true) => Some("bookmarks_bar"),   // Ctrl+Shift+B
+                _ => None,
+            }
+        } else {
+            None
         };
         if let Some(act) = action {
             unsafe {
@@ -762,6 +768,24 @@ pub fn attach_accelerator_guard(view: &WebView, tab_id: u32, proxy: EventLoopPro
     let mut token = 0i64;
     unsafe {
         let _ = controller.add_AcceleratorKeyPressed(&handler, &mut token);
+    }
+}
+
+/// Mutes or unmutes audio playback for a WebView2 tab (`ICoreWebView2_8::SetIsMuted`).
+pub fn set_muted(view: &WebView, muted: bool) -> bool {
+    let Some(core) = core_webview2(view) else {
+        return false;
+    };
+    let Ok(wv8) = core.cast::<ICoreWebView2_8>() else {
+        return false;
+    };
+    unsafe { wv8.SetIsMuted(muted).is_ok() }
+}
+
+/// Opens WebView2's native DevTools window (`F12`).
+pub fn open_devtools(view: &WebView) {
+    if let Some(core) = core_webview2(view) {
+        let _ = unsafe { core.OpenDevToolsWindow() };
     }
 }
 
@@ -873,6 +897,12 @@ mod platform_linux {
     pub fn complete_permission_deferral(_perm_id: u64, _allow: bool) {}
 
     pub fn set_ram_saver_enabled(_enabled: bool) {}
+
+    pub fn set_muted(_view: &WebView, _muted: bool) -> bool {
+        false
+    }
+
+    pub fn open_devtools(_view: &WebView) {}
 
     pub fn attach_accelerator_guard(
         _view: &WebView,

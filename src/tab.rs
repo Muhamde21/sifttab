@@ -34,6 +34,7 @@ pub struct Tab {
     pub is_private: bool,
     pub pinned: bool,
     pub group: Option<String>,
+    pub muted: bool,
     pub view: Option<WebView>,
 }
 
@@ -60,6 +61,7 @@ impl Tab {
             is_private: false,
             pinned: false,
             group: None,
+            muted: false,
             view,
         }
     }

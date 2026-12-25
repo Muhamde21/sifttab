@@ -18,6 +18,7 @@ pub struct TabInfo {
     pub is_private: bool,
     pub pinned: bool,
     pub group: Option<String>,
+    pub muted: bool,
 }
 
 /// Manages open tabs, active/previous selection, and recently closed URLs (for Ctrl+Shift+T).
@@ -215,6 +216,7 @@ impl TabManager {
                 is_private: t.is_private,
                 pinned: t.pinned,
                 group: t.group.clone(),
+                muted: t.muted,
             })
             .collect()
     }

@@ -20,6 +20,9 @@ pub enum UiToRust {
     OpenUpdateUrl { url: String },
     ApplyUpdate,
     ReorderTabs { ids: Vec<u32> },
+    ToggleMuteTab { id: u32 },
+    ToggleFullscreen,
+    OpenDevTools,
     SetChromeExtraHeight { extra_h: u32 },
     CloseTab { id: u32 },
     SwitchTab { id: u32 },
@@ -240,6 +243,22 @@ fn default_lang() -> String {
     String::from("en")
 }
 
+/// Detects basic homograph / IDN spoofing (mixed ASCII + Cyrillic/Greek letters or `xn--` punycode).
+pub fn is_homograph_spoof(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    let without_scheme = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"))
+        .unwrap_or(&lower);
+    let host = without_scheme.split('/').next().unwrap_or("");
+    if host.contains("xn--") {
+        return true;
+    }
+    let has_ascii_alpha = host.chars().any(|c| c.is_ascii_alphabetic());
+    let has_non_ascii_alpha = host.chars().any(|c| !c.is_ascii() && c.is_alphabetic());
+    has_ascii_alpha && has_non_ascii_alpha
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -265,5 +284,8 @@ mod tests {
         assert!(!is_safe_navigation_url("file:///C:/Windows/System32"));
         assert!(!is_safe_navigation_url("ms-msdt:/id"));
         assert!(is_safe_navigation_url("lite://settings"));
+        assert!(is_homograph_spoof("https://аpple.com")); // Cyrillic 'а'
+        assert!(is_homograph_spoof("https://xn--pple-43d.com"));
+        assert!(!is_homograph_spoof("https://github.com/Muhamde21/sifttab"));
     }
 }
