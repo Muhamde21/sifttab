@@ -468,7 +468,11 @@ impl App {
 
         #[cfg_attr(not(windows), allow(unused_mut))]
         let mut builder = WebViewBuilder::with_web_context(&mut self.web_context)
-            .with_bounds(content_rect(logical.width, logical.height))
+            .with_bounds(content_rect_h(
+                logical.width,
+                logical.height,
+                CHROME_HEIGHT + self.chrome_extra_h,
+            ))
             .with_incognito(is_private);
         #[cfg(windows)]
         if self.settings.extensions_enabled {
@@ -702,14 +706,18 @@ impl App {
                             })
                             .unwrap_or(false);
                         if should_sleep {
-                            if let Some(pt) = self.tab_manager.get_mut(pid) {
-                                pt.view = None;
-                                pt.state = TabState::Sleeping;
-                            }
+                            self.force_sleep_tab_state(pid);
                         }
                     }
                     self.wake_if_sleeping(id);
-                    self.session_dirty = true;
+                    if !self
+                        .tab_manager
+                        .active()
+                        .map(|t| t.is_private)
+                        .unwrap_or(false)
+                    {
+                        self.session_dirty = true;
+                    }
                     self.sync_ui();
                 }
             }
@@ -729,17 +737,28 @@ impl App {
                 if self.settings.strip_tracking_params {
                     url = storage::strip_tracking_params(&url);
                 }
-                if let Some(active) = self
-                    .tab_manager
-                    .active_id
-                    .and_then(|id| self.tab_manager.get_mut(id))
-                {
-                    active.url = url.clone();
-                    active.blocked_count = 0;
-                    if let Some(view) = &active.view {
-                        let _ = view.load_url(&url);
+                let tab_info = self.tab_manager.active_id.and_then(|id| {
+                    self.tab_manager.get_mut(id).map(|active| {
+                        active.url = url.clone();
+                        active.blocked_count = 0;
+                        (id, active.view.is_some(), active.is_private)
+                    })
+                });
+                if let Some((active_id, has_view, is_private)) = tab_info {
+                    if has_view {
+                        if let Some(view) = self
+                            .tab_manager
+                            .get_mut(active_id)
+                            .and_then(|t| t.view.as_ref())
+                        {
+                            let _ = view.load_url(&url);
+                        }
+                    } else {
+                        self.wake_if_sleeping(active_id);
                     }
-                    self.session_dirty = true;
+                    if !is_private {
+                        self.session_dirty = true;
+                    }
                     self.sync_ui();
                 }
             }
@@ -851,6 +870,11 @@ impl App {
                 }
             }
             PageToRust::DomReady => {
+                if let Some(tab) = self.tab_manager.get_mut(tab_id) {
+                    if tab.prewaking {
+                        tab.prewake_painted = true;
+                    }
+                }
                 self.apply_wake_restore(tab_id);
             }
             PageToRust::PagePainted => {}
@@ -1414,6 +1438,7 @@ impl App {
                     && Some(t.id) != self.tab_manager.previous_id
                     && t.state == TabState::Live
                     && !t.no_sleep
+                    && !self.settings.is_sleep_whitelisted(&t.url)
                     && !self.download_manager.is_tab_active_download(t.id)
                     && !t.sleeping_pending
                     && t.last_active.elapsed().as_secs() >= idle_secs
@@ -1439,6 +1464,7 @@ impl App {
                     && Some(t.id) != self.tab_manager.previous_id
                     && t.state == TabState::Live
                     && !t.no_sleep
+                    && !self.settings.is_sleep_whitelisted(&t.url)
                     && !self.download_manager.is_tab_active_download(t.id)
                     && !t.sleeping_pending
             })
@@ -1455,6 +1481,7 @@ impl App {
                     && Some(t.id) != self.tab_manager.previous_id
                     && t.state == TabState::Suspended
                     && !t.no_sleep
+                    && !self.settings.is_sleep_whitelisted(&t.url)
                     && !self.download_manager.is_tab_active_download(t.id)
                     && !t.sleeping_pending
             })
@@ -1490,12 +1517,29 @@ impl App {
         }
     }
 
+    fn force_sleep_tab_state(&mut self, id: u32) {
+        if let Some(tab) = self.tab_manager.get_mut(id) {
+            tab.view = None;
+            tab.state = TabState::Sleeping;
+            tab.waking = false;
+            tab.waking_since = None;
+            tab.prewaking = false;
+            tab.prewake_painted = false;
+            tab.has_snapshot = false;
+            tab.sleeping_pending = false;
+        }
+        if self.prewake_tab.map(|(pid, _)| pid) == Some(id) {
+            self.prewake_tab = None;
+        }
+    }
+
     fn suspend_tab(&mut self, id: u32) {
         let Some(tab) = self.tab_manager.get_mut(id) else {
             return;
         };
         if tab.state != TabState::Live
             || tab.no_sleep
+            || self.settings.is_sleep_whitelisted(&tab.url)
             || self.download_manager.is_tab_active_download(id)
         {
             return;
@@ -1522,6 +1566,7 @@ impl App {
         if Some(id) == active_id
             || Some(id) == previous_id
             || tab.no_sleep
+            || self.settings.is_sleep_whitelisted(&tab.url)
             || self.download_manager.is_tab_active_download(id)
             || tab.state == TabState::Sleeping
             || tab.sleeping_pending
@@ -1561,6 +1606,9 @@ impl App {
     }
 
     fn start_prewake(&mut self, id: u32) {
+        if self.tab_manager.active_id == Some(id) {
+            return;
+        }
         if self.last_private_ws_mb > self.settings.soft_limit_mb {
             return;
         }
@@ -1571,15 +1619,15 @@ impl App {
             self.cancel_prewake(existing_id);
         }
 
-        let (is_sleeping, url) = match self.tab_manager.get_mut(id) {
-            Some(t) => (t.state == TabState::Sleeping, t.url.clone()),
+        let (is_sleeping, url, is_private) = match self.tab_manager.get_mut(id) {
+            Some(t) => (t.state == TabState::Sleeping, t.url.clone(), t.is_private),
             None => return,
         };
         if !is_sleeping || snapshot::is_sensitive_url(&url) {
             return;
         }
 
-        if let Ok(view) = self.build_tab_webview(id, &url, false) {
+        if let Ok(view) = self.build_tab_webview_mode(id, &url, false, is_private) {
             if let Some(tab) = self.tab_manager.get_mut(id) {
                 tab.view = Some(view);
                 tab.prewaking = true;
@@ -1618,15 +1666,18 @@ impl App {
     }
 
     fn wake_if_sleeping(&mut self, id: u32) {
-        let (is_sleeping, is_prewaking, has_view, url) = match self.tab_manager.get_mut(id) {
-            Some(t) => (
-                t.state == TabState::Sleeping,
-                t.prewaking,
-                t.view.is_some(),
-                t.url.clone(),
-            ),
-            None => return,
-        };
+        let (is_sleeping, is_prewaking, prewake_painted, has_view, url, is_private) =
+            match self.tab_manager.get_mut(id) {
+                Some(t) => (
+                    t.state == TabState::Sleeping,
+                    t.prewaking,
+                    t.prewake_painted,
+                    t.view.is_some(),
+                    t.url.clone(),
+                    t.is_private,
+                ),
+                None => return,
+            };
         if is_prewaking {
             self.prewake_tab = None;
             if let Some(tab) = self.tab_manager.get_mut(id) {
@@ -1634,11 +1685,14 @@ impl App {
                 tab.prewake_painted = false;
                 tab.state = TabState::Live;
                 tab.waking = true;
+                tab.waking_since = Some(Instant::now());
                 if let Some(view) = &tab.view {
                     let _ = view.set_visible(true);
                 }
             }
-            self.apply_wake_restore(id);
+            if prewake_painted {
+                self.apply_wake_restore(id);
+            }
             return;
         }
         if !is_sleeping && has_view {
@@ -1646,7 +1700,7 @@ impl App {
         }
 
         log::info!("Waking sleeping tab {id} ({url}) directly");
-        match self.build_tab_webview(id, &url, true) {
+        match self.build_tab_webview_mode(id, &url, true, is_private) {
             Ok(view) => {
                 if let Some(tab) = self.tab_manager.get_mut(id) {
                     tab.view = Some(view);
@@ -1705,17 +1759,25 @@ impl App {
             return;
         }
         if self.tab_manager.active_id == Some(tab_id) {
+            if let Some(tab) = self.tab_manager.get_mut(tab_id) {
+                if let Some(view) = &tab.view {
+                    webview2_ext::resume(view);
+                    webview2_ext::set_memory_target(view, MemoryTarget::Normal);
+                }
+            }
             return;
         }
         if let Some(tab) = self.tab_manager.get_mut(tab_id) {
-            tab.state = TabState::Suspended;
-            self.sync_ui();
+            if tab.view.is_some() && tab.state == TabState::Live {
+                tab.state = TabState::Suspended;
+                self.sync_ui();
+            }
         }
     }
 
     pub fn handle_audio_changed(&mut self, tab_id: u32, playing: bool) {
         if let Some(tab) = self.tab_manager.get_mut(tab_id) {
-            tab.no_sleep = playing;
+            tab.no_sleep = tab.pinned || playing;
             self.sync_ui();
         }
     }
@@ -1859,12 +1921,7 @@ impl App {
             .collect();
         let count = ids_to_sleep.len();
         for id in ids_to_sleep {
-            if let Some(tab) = self.tab_manager.get_mut(id) {
-                tab.view = None;
-                tab.state = TabState::Sleeping;
-                tab.waking = false;
-                tab.prewaking = false;
-            }
+            self.force_sleep_tab_state(id);
         }
         self.emit_download_toast(
             "started",
@@ -2171,7 +2228,10 @@ impl App {
             tab.favicon = st.favicon.clone();
             tab.scroll_x = st.scroll_x;
             tab.scroll_y = st.scroll_y;
-            tab.state = if is_active {
+            tab.pinned = st.pinned;
+            tab.no_sleep = st.pinned;
+            tab.group = st.group.clone();
+            tab.state = if tab.view.is_some() {
                 TabState::Live
             } else {
                 TabState::Sleeping
@@ -2221,9 +2281,14 @@ impl App {
             })
             .collect();
 
+        let active_id = self
+            .tab_manager
+            .active()
+            .filter(|t| !t.is_private)
+            .map(|t| t.id);
         let session = SavedSession {
             version: SESSION_VERSION,
-            active_id: self.tab_manager.active_id,
+            active_id,
             tabs,
             closed_urls: self.tab_manager.closed_urls().to_vec(),
         };
@@ -2353,10 +2418,6 @@ fn content_rect_h(width: u32, height: u32, chrome_h: u32) -> Rect {
         position: Position::Logical(WryPos::new(0.0, chrome_h as f64)),
         size: Size::Logical(WrySize::new(width.max(1) as f64, content_h as f64)),
     }
-}
-
-fn content_rect(width: u32, height: u32) -> Rect {
-    content_rect_h(width, height, CHROME_HEIGHT)
 }
 
 fn resolve_data_root() -> PathBuf {

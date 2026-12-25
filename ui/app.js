@@ -19,6 +19,7 @@
   const updateSkip = document.getElementById("update-skip");
   let latestUpdate = null;
   let dlToastTimer = null;
+  let blurTimer = null;
   let activePermId = null;
   const backBtn = document.getElementById("back-btn");
   const forwardBtn = document.getElementById("forward-btn");
@@ -74,46 +75,64 @@
     el.appendChild(title);
 
     const close = document.createElement("button");
+    close.type = "button";
     close.className = "tab-close";
     close.title = "Close Tab (Ctrl+W)";
+    close.setAttribute("aria-label", "Close Tab");
     close.innerHTML = '<svg width="11" height="11"><use href="#i-close"/></svg>';
     close.addEventListener("click", (e) => {
       e.stopPropagation();
+      clearHoverTimer();
       send({ type: "close_tab", id: tab.id });
     });
     el.appendChild(close);
 
+    let hoverTimer = null;
+    function clearHoverTimer() {
+      if (hoverTimer) {
+        clearTimeout(hoverTimer);
+        hoverTimer = null;
+      }
+    }
+
     el.addEventListener("mousedown", (e) => {
+      if (e.target.closest(".tab-close")) return;
+      clearHoverTimer();
       if (e.button === 0 && el.dataset.state === "sleeping") {
         send({ type: "prewake_hover", id: tab.id });
       }
     });
 
+    el.addEventListener("auxclick", (e) => {
+      if (e.button === 1) {
+        e.preventDefault();
+        clearHoverTimer();
+        send({ type: "close_tab", id: tab.id });
+      }
+    });
+
     el.addEventListener("click", () => {
+      clearHoverTimer();
       send({ type: "switch_tab", id: tab.id });
     });
 
-    let hoverTimer = null;
     el.addEventListener("mouseenter", () => {
       if (el.dataset.state === "sleeping") {
         hoverTimer = setTimeout(() => {
+          hoverTimer = null;
           send({ type: "prewake_hover", id: tab.id });
         }, 50);
       }
     });
-    el.addEventListener("mouseleave", () => {
-      if (hoverTimer) {
-        clearTimeout(hoverTimer);
-        hoverTimer = null;
-      }
-    });
+    el.addEventListener("mouseleave", clearHoverTimer);
 
-    return { el, stateDot, iconSlot, title, lastFavicon: null };
+    return { el, stateDot, iconSlot, title, lastFavicon: null, clearHoverTimer };
   }
 
   function updateTabNode(rec, tab) {
     const state = tab.state || "live";
     rec.el.dataset.state = state;
+    const wasActive = rec.el.classList.contains("active");
 
     const nextClass =
       "tab" +
@@ -152,6 +171,7 @@
         img.className = "tab-favicon";
         img.src = tab.favicon;
         img.onerror = () => {
+          if (rec.iconSlot !== img) return;
           const fb = makeFallbackIcon();
           img.replaceWith(fb);
           rec.iconSlot = fb;
@@ -164,12 +184,17 @@
         rec.iconSlot = fb;
       }
     }
+
+    return Boolean(tab.active && !wasActive);
   }
+
+  const TAB_DRAG_MIME = "application/x-sifttab-id";
 
   function syncTabsIncremental(tabs) {
     const incomingIds = new Set(tabs.map((t) => t.id));
     for (const [id, rec] of tabNodes.entries()) {
       if (!incomingIds.has(id)) {
+        rec.clearHoverTimer();
         rec.el.remove();
         tabNodes.delete(id);
       }
@@ -180,16 +205,33 @@
       if (!rec) {
         rec = createTabNode(tab);
         rec.el.draggable = true;
-        rec.el.dataset.tabId = String(tab.id);
         rec.el.addEventListener("dragstart", (e) => {
-          e.dataTransfer.setData("text/plain", String(tab.id));
+          rec.clearHoverTimer();
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData(TAB_DRAG_MIME, String(tab.id));
         });
-        rec.el.addEventListener("dragover", (e) => e.preventDefault());
+        rec.el.addEventListener("dragover", (e) => {
+          if (!e.dataTransfer.types.includes(TAB_DRAG_MIME)) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "move";
+          rec.el.classList.add("drag-over");
+        });
+        rec.el.addEventListener("dragleave", () => {
+          rec.el.classList.remove("drag-over");
+        });
+        rec.el.addEventListener("dragend", () => {
+          for (const child of tabsContainer.children) child.classList.remove("drag-over");
+        });
         rec.el.addEventListener("drop", (e) => {
           e.preventDefault();
-          const draggedId = Number(e.dataTransfer.getData("text/plain"));
-          if (!draggedId || draggedId === tab.id) return;
-          const ids = Array.from(tabsContainer.children).map((el) => Number(el.dataset.tabId)).filter(Boolean);
+          rec.el.classList.remove("drag-over");
+          const raw = e.dataTransfer.getData(TAB_DRAG_MIME);
+          if (raw === "") return;
+          const draggedId = Number(raw);
+          if (!Number.isInteger(draggedId) || draggedId === tab.id) return;
+          const ids = Array.from(tabsContainer.children)
+            .map((el) => Number(el.dataset.id))
+            .filter((n) => Number.isInteger(n));
           const from = ids.indexOf(draggedId);
           const to = ids.indexOf(tab.id);
           if (from < 0 || to < 0) return;
@@ -199,10 +241,13 @@
         });
         tabNodes.set(tab.id, rec);
       }
-      updateTabNode(rec, tab);
+      const becameActive = updateTabNode(rec, tab);
       const currentAtIndex = tabsContainer.children[i];
       if (currentAtIndex !== rec.el) {
         tabsContainer.insertBefore(rec.el, currentAtIndex || null);
+      }
+      if (becameActive) {
+        rec.el.scrollIntoView({ block: "nearest", inline: "nearest" });
       }
     }
   }
@@ -241,10 +286,12 @@
         div.addEventListener("mousedown", (e) => {
           e.preventDefault();
           suggestionsEl.hidden = true;
+          syncChromeHeightOuter();
           send({ type: "navigate", input: url });
         });
         suggestionsEl.appendChild(div);
       }
+      syncChromeHeightOuter();
     } else if (msg.type === "focus_address_bar") {
       addressInput.focus();
       addressInput.select();
@@ -270,11 +317,12 @@
     } else if (msg.type === "download_toast") {
       dlToastTitle.textContent = msg.file_name || "Download";
       dlToastMsg.textContent = msg.message || "";
-      dlToast.classList.toggle("blocked", msg.kind === "blocked" || msg.kind === "threat");
+      const isAlert = msg.kind === "blocked" || msg.kind === "threat";
+      dlToast.classList.toggle("blocked", isAlert);
       dlToast.hidden = false;
       syncChromeHeightOuter();
       clearTimeout(dlToastTimer);
-      dlToastTimer = setTimeout(() => { dlToast.hidden = true; syncChromeHeightOuter(); }, msg.kind === "blocked" ? 9000 : 5000);
+      dlToastTimer = setTimeout(() => { dlToast.hidden = true; syncChromeHeightOuter(); }, isAlert ? 9000 : 5000);
     } else if (msg.type === "toggle_quick_switcher") {
       quickSwitcher.hidden = !quickSwitcher.hidden;
       syncChromeHeightOuter();
@@ -293,6 +341,9 @@
     if (dlToast && !dlToast.hidden) extra += 42;
     if (quickSwitcher && !quickSwitcher.hidden) extra += 38;
     if (updatePill && !updatePill.hidden) extra += 32;
+    if (suggestionsEl && !suggestionsEl.hidden) {
+      extra = Math.max(extra, suggestionsEl.offsetHeight || 0);
+    }
     send({ type: "set_chrome_extra_height", extra_h: extra });
   }
 
@@ -320,15 +371,6 @@
       syncChromeHeightOuter();
     }
   });
-  window.addEventListener("keydown", (e) => {
-    if (e.ctrlKey && e.key.toLowerCase() === "j") { e.preventDefault(); send({ type: "open_downloads" }); }
-    if (e.ctrlKey && e.key.toLowerCase() === "k") {
-      e.preventDefault();
-      quickSwitcher.hidden = !quickSwitcher.hidden;
-      syncChromeHeightOuter();
-      if (!quickSwitcher.hidden) { qsInput.value = ""; qsInput.focus(); }
-    }
-  });
   if (permAllow) permAllow.addEventListener("click", () => {
     if (activePermId !== null) send({ type: "permission_decision", id: activePermId, allow: true });
     activePermId = null;
@@ -349,7 +391,16 @@
   downloadsBtn.addEventListener("click", () => send({ type: "new_tab", url: "lite://downloads" }));
   settingsBtn.addEventListener("click", () => send({ type: "new_tab", url: "lite://settings" }));
   addressInput.addEventListener("input", () => send({ type: "address_query", query: addressInput.value }));
-  addressInput.addEventListener("blur", () => setTimeout(() => { suggestionsEl.hidden = true; }, 120));
+  addressInput.addEventListener("blur", () => {
+    clearTimeout(blurTimer);
+    blurTimer = setTimeout(() => {
+      blurTimer = null;
+      if (document.activeElement !== addressInput) {
+        suggestionsEl.hidden = true;
+        syncChromeHeightOuter();
+      }
+    }, 120);
+  });
   findInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter") send({ type: "find_in_page", query: findInput.value });
     if (e.key === "Escape") findBar.hidden = true;
@@ -368,6 +419,10 @@
   });
 
   addressInput.addEventListener("focus", () => {
+    if (blurTimer) {
+      clearTimeout(blurTimer);
+      blurTimer = null;
+    }
     setTimeout(() => addressInput.select(), 0);
   });
 
@@ -384,7 +439,10 @@
     } else if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === "w") {
       e.preventDefault();
       const active = tabsContainer.querySelector(".tab.active");
-      if (active) active.querySelector(".tab-close").click();
+      if (active && active.dataset.id !== undefined) {
+        const id = Number(active.dataset.id);
+        if (Number.isInteger(id)) send({ type: "close_tab", id });
+      }
     } else if (e.ctrlKey && !e.shiftKey && e.key === "Tab") {
       e.preventDefault();
       send({ type: "next_tab" });
@@ -400,7 +458,12 @@
       send({ type: "toggle_bookmark" });
     } else if (e.ctrlKey && e.key.toLowerCase() === "j") {
       e.preventDefault();
-      send({ type: "new_tab", url: "lite://downloads" });
+      send({ type: "open_downloads" });
+    } else if (e.ctrlKey && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      quickSwitcher.hidden = !quickSwitcher.hidden;
+      syncChromeHeightOuter();
+      if (!quickSwitcher.hidden) { qsInput.value = ""; qsInput.focus(); }
     } else if (e.ctrlKey && e.key.toLowerCase() === "f") {
       e.preventDefault();
       findBar.hidden = false;

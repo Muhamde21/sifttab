@@ -6,8 +6,8 @@
 
 html, body {
   width: 100%;
-  height: 82px;
-  overflow: hidden;
+  height: auto;
+  min-height: 82px;
   font-family: var(--font-sans);
   font-size: 13px;
   color: var(--fg);
@@ -19,7 +19,8 @@ html, body {
   display: flex;
   flex-direction: column;
   width: 100%;
-  height: 82px;
+  height: auto;
+  min-height: 82px;
 }
 
 .tab-strip {
@@ -47,7 +48,9 @@ html, body {
   flex: 1 1 auto;
   min-width: 0;
   gap: var(--sp-1);
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
 }
 
 .tab {
@@ -86,6 +89,10 @@ html, body {
 
 .tab.sleeping {
   opacity: 0.56;
+}
+
+.tab.drag-over {
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .tab-state-dot {
@@ -293,14 +300,18 @@ html, body {
 .suggestions {
   position: fixed;
   top: 78px;
-  left: 108px;
-  right: 200px;
+  inset-inline-start: 108px;
+  inset-inline-end: 200px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   z-index: 99;
   max-height: 200px;
   overflow-y: auto;
+}
+
+:root[dir="rtl"] .nav-group svg {
+  transform: scaleX(-1);
 }
 
 .suggestion-item {

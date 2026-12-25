@@ -112,7 +112,7 @@ impl TabManager {
     pub fn close_tab(&mut self, id: u32) -> Option<u32> {
         let pos = self.tabs.iter().position(|t| t.id == id)?;
         let removed = self.tabs.remove(pos);
-        if !removed.url.is_empty() && removed.url != "about:blank" {
+        if !removed.is_private && !removed.url.is_empty() && removed.url != "about:blank" {
             self.closed_urls.push(removed.url);
             if self.closed_urls.len() > 10 {
                 self.closed_urls.remove(0);
