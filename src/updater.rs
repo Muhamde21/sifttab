@@ -99,7 +99,7 @@ pub fn spawn_startup_check(
     }
     let repo = GITHUB_REPO.to_string();
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(4));
+        std::thread::sleep(Duration::from_secs(1));
         let Ok(rt) = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
