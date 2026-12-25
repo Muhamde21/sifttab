@@ -74,6 +74,7 @@ fn show_error_dialog(title: &str, message: &str) {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     install_panic_hook();
+    updater::cleanup_old_binary();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
@@ -208,6 +209,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 UserEvent::UpdateFound { version, url } => {
                     app.handle_update_found(version, url);
                 }
+                UserEvent::UpdateFinished(res) => match res {
+                    Ok(()) => {
+                        app.shutdown();
+                        *control_flow = ControlFlow::Exit;
+                    }
+                    Err(err) => {
+                        app.handle_update_status(format!("Update failed: {err}"), true);
+                    }
+                },
             },
             _ => {}
         }

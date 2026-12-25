@@ -18,6 +18,7 @@ pub enum UiToRust {
     PrintToPdf,
     DismissUpdate { version: String },
     OpenUpdateUrl { url: String },
+    ApplyUpdate,
     ReorderTabs { ids: Vec<u32> },
     SetChromeExtraHeight { extra_h: u32 },
     CloseTab { id: u32 },
@@ -152,6 +153,10 @@ pub enum RustToUi {
     UpdateAvailable {
         version: String,
         url: String,
+    },
+    UpdateStatus {
+        message: String,
+        failed: bool,
     },
     ToggleQuickSwitcher,
 }

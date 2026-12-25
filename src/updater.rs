@@ -1,14 +1,25 @@
+use std::fs::{self, File};
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::Command;
 use std::time::Duration;
 
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 
-/// GitHub repository (`owner/repo`) used for quiet startup update checks.
+/// GitHub repository (`owner/repo`) used for quiet startup update checks and in-place self-updates.
 pub const GITHUB_REPO: &str = "Muhamde21/sifttab";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpdateInfo {
     pub version: String,
     pub html_url: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ReleaseAsset {
+    name: String,
+    browser_download_url: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -19,6 +30,18 @@ struct ReleasePayload {
     draft: bool,
     #[serde(default)]
     prerelease: bool,
+    #[serde(default)]
+    assets: Vec<ReleaseAsset>,
+}
+
+/// Removes any `<exe>.old` left behind after a Windows in-place self-update.
+pub fn cleanup_old_binary() {
+    if let Ok(cur) = std::env::current_exe() {
+        let old = PathBuf::from(format!("{}.old", cur.display()));
+        if old.exists() {
+            let _ = fs::remove_file(old);
+        }
+    }
 }
 
 /// Parses a semantic version string like `"v0.2.1"` or `"0.2.1"` into `(major, minor, patch)`.
@@ -40,8 +63,33 @@ pub fn is_newer_version(current: &str, latest: &str) -> bool {
     }
 }
 
+/// Extracts the expected hex SHA-256 checksum for `asset_name` from a `SHA256SUMS.txt` file.
+pub fn extract_sha256_for_asset(sums_text: &str, asset_name: &str) -> Option<String> {
+    for line in sums_text.lines() {
+        let mut parts = line.split_whitespace();
+        let hash = parts.next()?;
+        let name = parts.next()?;
+        let clean_name = name.trim_start_matches('*');
+        if clean_name == asset_name && hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Some(hash.to_ascii_lowercase());
+        }
+    }
+    None
+}
+
+fn platform_asset_name() -> &'static str {
+    #[cfg(windows)]
+    {
+        "sifttab.exe"
+    }
+    #[cfg(not(windows))]
+    {
+        "sifttab-linux-x86_64"
+    }
+}
+
 /// Checks GitHub Releases once in a detached thread without sending any user data or cookies.
-/// Skips silently if `GITHUB_REPO` is still the placeholder or if offline.
 pub fn spawn_startup_check(
     current_version: &'static str,
     on_update: impl FnOnce(UpdateInfo) + Send + 'static,
@@ -51,7 +99,6 @@ pub fn spawn_startup_check(
     }
     let repo = GITHUB_REPO.to_string();
     std::thread::spawn(move || {
-        // Let the browser finish painting first so startup speed is completely unaffected.
         std::thread::sleep(Duration::from_secs(4));
         let Ok(rt) = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -93,6 +140,139 @@ pub fn spawn_startup_check(
     });
 }
 
+/// Downloads the latest release binary, verifies its SHA-256 against `SHA256SUMS.txt`,
+/// replaces the running executable atomically, spawns the updated binary, and calls `on_done(Ok(()))`.
+pub fn spawn_self_update(
+    current_version: &'static str,
+    on_done: impl FnOnce(Result<(), String>) + Send + 'static,
+) {
+    let repo = GITHUB_REPO.to_string();
+    std::thread::spawn(move || {
+        let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        else {
+            on_done(Err(String::from("Failed to initialize updater runtime")));
+            return;
+        };
+        let res = rt.block_on(async move {
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(120))
+                .user_agent(format!("sifttab/{current_version}"))
+                .build()
+                .map_err(|e| format!("HTTP client error: {e}"))?;
+
+            let api_url = format!("https://api.github.com/repos/{repo}/releases/latest");
+            let body = client
+                .get(&api_url)
+                .send()
+                .await
+                .map_err(|e| format!("Update check failed: {e}"))?
+                .error_for_status()
+                .map_err(|e| format!("GitHub API error: {e}"))?
+                .text()
+                .await
+                .map_err(|e| format!("Failed reading release info: {e}"))?;
+
+            let payload: ReleasePayload = serde_json::from_str(&body)
+                .map_err(|e| format!("Invalid release JSON: {e}"))?;
+            let asset_name = platform_asset_name();
+            let bin_asset = payload
+                .assets
+                .iter()
+                .find(|a| a.name == asset_name)
+                .ok_or_else(|| format!("Release missing {asset_name}"))?;
+            let sums_asset = payload
+                .assets
+                .iter()
+                .find(|a| a.name == "SHA256SUMS.txt")
+                .ok_or_else(|| String::from("Release missing SHA256SUMS.txt"))?;
+
+            if !bin_asset.browser_download_url.starts_with("https://github.com/")
+                || !sums_asset.browser_download_url.starts_with("https://github.com/")
+            {
+                return Err(String::from("Refusing non-GitHub update URL"));
+            }
+
+            let sums_text = client
+                .get(&sums_asset.browser_download_url)
+                .send()
+                .await
+                .map_err(|e| format!("Failed downloading checksums: {e}"))?
+                .error_for_status()
+                .map_err(|e| format!("Checksums HTTP error: {e}"))?
+                .text()
+                .await
+                .map_err(|e| format!("Failed reading checksums: {e}"))?;
+
+            let expected_hash = extract_sha256_for_asset(&sums_text, asset_name)
+                .ok_or_else(|| format!("Checksum not found for {asset_name}"))?;
+
+            let cur_exe = std::env::current_exe()
+                .map_err(|e| format!("Cannot locate current executable: {e}"))?;
+            let new_exe = PathBuf::from(format!("{}.new", cur_exe.display()));
+            let _ = fs::remove_file(&new_exe);
+
+            let mut resp = client
+                .get(&bin_asset.browser_download_url)
+                .send()
+                .await
+                .map_err(|e| format!("Download failed: {e}"))?
+                .error_for_status()
+                .map_err(|e| format!("Download HTTP error: {e}"))?;
+
+            let mut out = File::create(&new_exe)
+                .map_err(|e| format!("Cannot write update (no write permission?): {e}"))?;
+            let mut hasher = Sha256::new();
+            while let Some(chunk) = resp
+                .chunk()
+                .await
+                .map_err(|e| format!("Stream interrupted: {e}"))?
+            {
+                hasher.update(&chunk);
+                out.write_all(&chunk)
+                    .map_err(|e| format!("Write failed: {e}"))?;
+            }
+            out.sync_all().map_err(|e| format!("Flush failed: {e}"))?;
+            drop(out);
+
+            let actual_hash = format!("{:x}", hasher.finalize());
+            if actual_hash != expected_hash {
+                let _ = fs::remove_file(&new_exe);
+                return Err(String::from("SHA-256 verification failed; update aborted"));
+            }
+
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let perms = fs::Permissions::from_mode(0o755);
+                fs::set_permissions(&new_exe, perms)
+                    .map_err(|e| format!("chmod failed: {e}"))?;
+                fs::rename(&new_exe, &cur_exe)
+                    .map_err(|e| format!("Replace failed: {e}"))?;
+            }
+
+            #[cfg(windows)]
+            {
+                let old_exe = PathBuf::from(format!("{}.old", cur_exe.display()));
+                let _ = fs::remove_file(&old_exe);
+                fs::rename(&cur_exe, &old_exe)
+                    .map_err(|e| format!("Cannot stage old binary: {e}"))?;
+                if let Err(e) = fs::rename(&new_exe, &cur_exe) {
+                    let _ = fs::rename(&old_exe, &cur_exe);
+                    return Err(format!("Cannot install new binary: {e}"));
+                }
+            }
+
+            Command::new(&cur_exe)
+                .spawn()
+                .map_err(|e| format!("Updated, but failed to restart: {e}"))?;
+            Ok(())
+        });
+        on_done(res);
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -105,5 +285,20 @@ mod tests {
         assert!(!is_newer_version("0.2.0", "v0.1.9"));
         assert!(!is_newer_version("0.1.0", "v0.1.0"));
         assert!(!is_newer_version("0.1.0", "invalid"));
+    }
+
+    #[test]
+    fn extracts_sha256_for_matching_asset() {
+        let sample = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  sifttab.exe\n\
+                      bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  sifttab-linux-x86_64\n";
+        assert_eq!(
+            extract_sha256_for_asset(sample, "sifttab.exe").as_deref(),
+            Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        );
+        assert_eq!(
+            extract_sha256_for_asset(sample, "sifttab-linux-x86_64").as_deref(),
+            Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+        );
+        assert!(extract_sha256_for_asset(sample, "missing.exe").is_none());
     }
 }

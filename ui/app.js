@@ -330,6 +330,15 @@
     } else if (msg.type === "update_available") {
       latestUpdate = { version: msg.version, url: msg.url };
       updateText.textContent = "New version " + msg.version + " available";
+      updateOpen.disabled = false;
+      updateOpen.textContent = "Update";
+      updatePill.hidden = false;
+      syncChromeHeightOuter();
+    } else if (msg.type === "update_status") {
+      updateText.textContent = msg.message || "";
+      updateOpen.disabled = false;
+      updateOpen.textContent = msg.failed ? "Open Releases" : "Update";
+      if (msg.failed && latestUpdate) latestUpdate.openOnly = true;
       updatePill.hidden = false;
       syncChromeHeightOuter();
     }
@@ -348,9 +357,16 @@
   }
 
   if (updateOpen) updateOpen.addEventListener("click", () => {
-    if (latestUpdate && latestUpdate.url) send({ type: "open_update_url", url: latestUpdate.url });
-    updatePill.hidden = true;
-    syncChromeHeightOuter();
+    if (latestUpdate && latestUpdate.openOnly && latestUpdate.url) {
+      send({ type: "open_update_url", url: latestUpdate.url });
+      updatePill.hidden = true;
+      syncChromeHeightOuter();
+      return;
+    }
+    updateOpen.disabled = true;
+    updateOpen.textContent = "Updating...";
+    updateText.textContent = "Downloading & verifying update (auto-restarts)...";
+    send({ type: "apply_update" });
   });
   if (updateSkip) updateSkip.addEventListener("click", () => {
     if (latestUpdate && latestUpdate.version) send({ type: "dismiss_update", version: latestUpdate.version });

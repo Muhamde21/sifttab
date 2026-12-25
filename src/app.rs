@@ -88,6 +88,7 @@ pub enum UserEvent {
         version: String,
         url: String,
     },
+    UpdateFinished(Result<(), String>),
 }
 
 pub struct BenchDownloadState {
@@ -649,6 +650,12 @@ impl App {
                 if url.starts_with("https://github.com/") {
                     let _ = self.create_tab(Some(url), true);
                 }
+            }
+            UiToRust::ApplyUpdate => {
+                let proxy = self.proxy.clone();
+                crate::updater::spawn_self_update(env!("CARGO_PKG_VERSION"), move |res| {
+                    let _ = proxy.send_event(UserEvent::UpdateFinished(res));
+                });
             }
             UiToRust::ReorderTabs { ids } => {
                 let mut reordered = Vec::with_capacity(self.tab_manager.tabs.len());
@@ -1936,6 +1943,15 @@ impl App {
             return;
         }
         let msg = RustToUi::UpdateAvailable { version, url };
+        if let Ok(payload) = serde_json::to_string(&msg) {
+            let _ = self
+                .chrome_view
+                .evaluate_script(&format!("window.__onRustMessage({payload});"));
+        }
+    }
+
+    pub fn handle_update_status(&self, message: String, failed: bool) {
+        let msg = RustToUi::UpdateStatus { message, failed };
         if let Ok(payload) = serde_json::to_string(&msg) {
             let _ = self
                 .chrome_view
