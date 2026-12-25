@@ -1059,6 +1059,52 @@ impl App {
                     );
                 }
             }
+            PageToRust::BookmarkCommand { action, path } => {
+                let is_bm_origin = sender_uri.starts_with("lite://bookmarks")
+                    && self.tab_manager.active_id == Some(tab_id);
+                if is_bm_origin {
+                    match action.as_str() {
+                        "export" => {
+                            let out = resolve_downloads_dir().join("sifttab-bookmarks.html");
+                            let html = storage::export_bookmarks_html(&self.bookmarks);
+                            if std::fs::write(&out, html).is_ok() {
+                                self.emit_download_toast(
+                                    "started",
+                                    "sifttab-bookmarks.html",
+                                    "Exported bookmarks to Downloads",
+                                );
+                            }
+                        }
+                        "import" => {
+                            if let Some(p) = path {
+                                let clean = p.trim().trim_matches('"');
+                                if let Ok(raw) = std::fs::read_to_string(clean) {
+                                    let imported = storage::import_bookmarks_html(&raw);
+                                    let mut added = 0usize;
+                                    for b in imported {
+                                        if !self.bookmarks.iter().any(|x| x.url == b.url) {
+                                            self.bookmarks.push(b);
+                                            added += 1;
+                                        }
+                                    }
+                                    if let Ok(json) = serde_json::to_string(&self.bookmarks) {
+                                        let _ = std::fs::write(&self.bookmarks_path, json);
+                                    }
+                                    if let Ok(mut c) = self.lite_cache.write() {
+                                        c.bookmarks = self.bookmarks.clone();
+                                    }
+                                    self.emit_download_toast(
+                                        "started",
+                                        "Bookmarks Imported",
+                                        &format!("Added {added} new bookmark(s)"),
+                                    );
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
         }
     }
 
@@ -2616,17 +2662,31 @@ fn render_bookmarks_html(bookmarks: &[Bookmark]) -> String {
     let mut rows = String::new();
     for b in bookmarks.iter().rev() {
         rows.push_str(&format!(
-            "<li><a href='{}'>{}</a> <small>{}</small></li>",
+            "<li style='margin:8px 0;'><a href='{}'>{}</a> <small>{}</small></li>",
             escape_html(&b.url),
             escape_html(&b.title),
             escape_html(&b.url)
         ));
     }
     format!(
-        "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Bookmarks</title>\
-        <style>body{{font-family:'Segoe UI',sans-serif;padding:24px;background:#1e2024;color:#f2f4f8;}}\
-        a{{color:#4cc2ff;text-decoration:none;}} li{{margin:8px 0;}} small{{color:#9aa0ab;}}</style></head>\
-        <body><h2>Bookmarks</h2><ul>{rows}</ul></body></html>"
+        "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Bookmarks — SiftTab</title>\
+        <style>body{{font-family:system-ui,'Segoe UI',sans-serif;padding:24px;background:#14161a;color:#f2f4f8;max-width:780px;margin:auto;}}\
+        .card{{background:#1e2024;border:1px solid #30343c;padding:14px;border-radius:8px;margin-bottom:16px;}}\
+        input{{width:66%;padding:6px 8px;background:#111317;color:#f2f4f8;border:1px solid #30343c;border-radius:6px;}}\
+        button{{padding:6px 12px;border:none;border-radius:6px;background:#12a594;color:#0b1413;font-weight:600;cursor:pointer;margin-left:6px;}}\
+        button.sec{{background:#30343c;color:#f2f4f8;}}\
+        a{{color:#12a594;text-decoration:none;}} small{{color:#9aa0ab;}}</style></head>\
+        <body><h2>Bookmarks</h2>\
+        <div class='card'>\
+          <button onclick=\"bm('export')\">Export bookmarks.html</button>\
+          <div style='margin-top:10px;'>\
+            <input id='bm-path' type='text' placeholder='Path to Chrome/Edge/Firefox bookmarks.html' />\
+            <button class='sec' onclick=\"bm('import', document.getElementById('bm-path').value)\">Import</button>\
+          </div>\
+        </div>\
+        <ul>{rows}</ul>\
+        <script>function bm(action,path){{window.ipc.postMessage(JSON.stringify({{type:'bookmark_command',action,path:path||null}}));if(action==='import')setTimeout(()=>location.reload(),250);}}</script>\
+        </body></html>"
     )
 }
 

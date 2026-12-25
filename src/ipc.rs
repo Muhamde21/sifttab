@@ -110,6 +110,10 @@ pub enum PageToRust {
         path: Option<String>,
         name: Option<String>,
     },
+    BookmarkCommand {
+        action: String,
+        path: Option<String>,
+    },
 }
 
 /// State sync payload sent from Rust to the top chrome UI WebView.

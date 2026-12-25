@@ -239,6 +239,59 @@ pub fn toggle_bookmark(path: &Path, bookmarks: &mut Vec<Bookmark>, url: &str, ti
     }
 }
 
+/// Exports bookmarks in standard Netscape HTML format (`bookmarks.html`) compatible with Chrome, Edge, and Firefox.
+pub fn export_bookmarks_html(bookmarks: &[Bookmark]) -> String {
+    let mut out = String::from(
+        "<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">\n<TITLE>SiftTab Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n<DL><p>\n",
+    );
+    for b in bookmarks {
+        let u = b.url.replace('&', "&amp;").replace('"', "&quot;");
+        let t = b
+            .title
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        out.push_str(&format!("    <DT><A HREF=\"{u}\">{t}</A>\n"));
+    }
+    out.push_str("</DL><p>\n");
+    out
+}
+
+/// Imports bookmarks from standard Netscape HTML (`bookmarks.html`) exported by Chrome, Edge, or Firefox.
+pub fn import_bookmarks_html(html: &str) -> Vec<Bookmark> {
+    let mut out = Vec::new();
+    for line in html.lines() {
+        let lower = line.to_ascii_lowercase();
+        let Some(href_pos) = lower.find("href=\"") else {
+            continue;
+        };
+        let rest = &line[href_pos + 6..];
+        let Some(end_quote) = rest.find('"') else {
+            continue;
+        };
+        let url = rest[..end_quote]
+            .replace("&amp;", "&")
+            .replace("&quot;", "\"");
+        if !url.starts_with("http://") && !url.starts_with("https://") {
+            continue;
+        }
+        let after = &rest[end_quote + 1..];
+        let title = after
+            .find('>')
+            .and_then(|s| {
+                let t = &after[s + 1..];
+                t.find('<').map(|e| t[..e].trim())
+            })
+            .filter(|s| !s.is_empty())
+            .map(|s| s.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">"))
+            .unwrap_or_else(|| url.clone());
+        if !out.iter().any(|b: &Bookmark| b.url == url) {
+            out.push(Bookmark { url, title });
+        }
+    }
+    out
+}
+
 pub fn suggest_local(
     query: &str,
     bookmarks: &[Bookmark],
@@ -311,6 +364,13 @@ mod tests {
         let clean =
             sanitize_history_url("https://app.example.com/cb?code=abc123&q=rust#access_token=xyz");
         assert_eq!(clean, "https://app.example.com/cb?code=[REDACTED]&q=rust");
+
+        let exported = export_bookmarks_html(&bms);
+        assert!(exported.contains("NETSCAPE-Bookmark-file-1"));
+        let imported = import_bookmarks_html(&exported);
+        assert_eq!(imported.len(), 1);
+        assert_eq!(imported[0].url, "https://docs.rs");
+        assert_eq!(imported[0].title, "Docs.rs");
 
         let _ = fs::remove_dir_all(&dir);
     }
