@@ -2,7 +2,7 @@
 
 All notable changes to **SiftTab** are documented here.
 
-## [0.4.1] - Unreleased
+## [0.4.1] - 2026-12-27
 ### Added
 - **Tab Groups context menu & actions:** right-click any tab to pin/unpin, mute/unmute, assign a group (`Work`, `Dev`, `Read`), or sleep an entire group in one click.
 - **In-page Find (`Ctrl+F`)** triggered from both the browser chrome and web pages.
