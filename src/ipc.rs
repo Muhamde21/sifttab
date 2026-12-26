@@ -13,6 +13,9 @@ pub enum UiToRust {
     PermissionDecision { id: u64, allow: bool },
     PanicTrim,
     TogglePinTab { id: u32 },
+    ToggleNeverSleepSite { id: u32 },
+    SetTabGroup { id: u32, group: Option<String> },
+    SleepGroup { group: String },
     ToggleReadingList,
     OpenDownloads,
     PrintToPdf,
@@ -118,6 +121,10 @@ pub enum PageToRust {
         action: String,
         path: Option<String>,
     },
+    SettingsCommand {
+        action: String,
+        path: Option<String>,
+    },
 }
 
 /// State sync payload sent from Rust to the top chrome UI WebView.
@@ -162,6 +169,7 @@ pub enum RustToUi {
         failed: bool,
     },
     ToggleQuickSwitcher,
+    ToggleFindBar,
 }
 
 /// Converts user address-bar input into a navigable URL or search query.
@@ -189,6 +197,30 @@ pub fn normalize_address_input_with_engine(raw: &str, engine: &str) -> String {
     }
     if !trimmed.contains(' ') && trimmed.contains('.') {
         return format!("https://{trimmed}");
+    }
+    // Lightweight address-bar Bangs (!gh, !yt, !w, !rs, !ddg)
+    if let Some((bang, rest)) = trimmed.split_once(' ') {
+        let q: String = rest
+            .trim()
+            .bytes()
+            .map(|b| match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                    (b as char).to_string()
+                }
+                b' ' => String::from("+"),
+                _ => format!("%{b:02X}"),
+            })
+            .collect();
+        if !q.is_empty() {
+            match bang.to_ascii_lowercase().as_str() {
+                "!gh" => return format!("https://github.com/search?q={q}"),
+                "!yt" => return format!("https://www.youtube.com/results?search_query={q}"),
+                "!w" => return format!("https://en.wikipedia.org/w/index.php?search={q}"),
+                "!rs" => return format!("https://crates.io/search?q={q}"),
+                "!ddg" => return format!("https://duckduckgo.com/?q={q}"),
+                _ => {}
+            }
+        }
     }
     let encoded: String = trimmed
         .bytes()
@@ -259,6 +291,42 @@ pub fn is_homograph_spoof(url: &str) -> bool {
     has_ascii_alpha && has_non_ascii_alpha
 }
 
+/// Validates a local file path submitted by internal `lite://` import UIs.
+/// Rejects parent traversal (`..`), unexpected extensions, missing files, and oversized files.
+pub fn validate_import_path(
+    raw: &str,
+    expected_ext: &str,
+    max_bytes: u64,
+) -> Result<std::path::PathBuf, &'static str> {
+    let clean = raw.trim().trim_matches('"');
+    if clean.is_empty() {
+        return Err("empty_path");
+    }
+    let path = std::path::PathBuf::from(clean);
+    if path
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err("path_traversal");
+    }
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    if ext != expected_ext.to_ascii_lowercase() {
+        return Err("invalid_extension");
+    }
+    let meta = std::fs::metadata(&path).map_err(|_| "file_not_found")?;
+    if !meta.is_file() {
+        return Err("not_a_file");
+    }
+    if meta.len() > max_bytes {
+        return Err("file_too_large");
+    }
+    Ok(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -287,5 +355,38 @@ mod tests {
         assert!(is_homograph_spoof("https://аpple.com")); // Cyrillic 'а'
         assert!(is_homograph_spoof("https://xn--pple-43d.com"));
         assert!(!is_homograph_spoof("https://github.com/Muhamde21/sifttab"));
+    }
+
+    #[test]
+    fn bangs_and_sift_scheme_work() {
+        assert_eq!(
+            normalize_address_input("!gh sifttab"),
+            "https://github.com/search?q=sifttab"
+        );
+        assert_eq!(
+            normalize_address_input("!rs tokio"),
+            "https://crates.io/search?q=tokio"
+        );
+        assert_eq!(
+            normalize_address_input("!yt rust browser"),
+            "https://www.youtube.com/results?search_query=rust+browser"
+        );
+        assert_eq!(normalize_address_input("sift://stats"), "lite://stats");
+    }
+
+    #[test]
+    fn import_path_validation_blocks_traversal_and_bad_ext() {
+        assert_eq!(
+            validate_import_path("../secret.json", "json", 1024).unwrap_err(),
+            "path_traversal"
+        );
+        assert_eq!(
+            validate_import_path("C:\\temp\\bad.exe", "json", 1024).unwrap_err(),
+            "invalid_extension"
+        );
+        assert_eq!(
+            validate_import_path("", "html", 1024).unwrap_err(),
+            "empty_path"
+        );
     }
 }

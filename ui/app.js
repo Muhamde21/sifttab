@@ -48,6 +48,55 @@
 
   // Incremental DOM map: keyed by tab.id so 20-tab updates never rebuild the full tab bar.
   const tabNodes = new Map();
+  const collapsedGroups = new Set();
+  const ctxMenu = document.getElementById("tab-ctx-menu");
+  let lastLiveRamEstMb = 0;
+
+  function hideCtxMenu() {
+    if (ctxMenu) ctxMenu.hidden = true;
+  }
+  document.addEventListener("click", hideCtxMenu);
+  window.addEventListener("blur", hideCtxMenu);
+  window.addEventListener("keydown", (e) => { if (e.key === "Escape") hideCtxMenu(); });
+
+  function openTabContextMenu(x, y, tab) {
+    if (!ctxMenu) return;
+    ctxMenu.innerHTML = "";
+    const addBtn = (label, fn) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = label;
+      b.addEventListener("click", (e) => { e.stopPropagation(); hideCtxMenu(); fn(); });
+      ctxMenu.appendChild(b);
+    };
+    const addSep = () => {
+      const s = document.createElement("div");
+      s.className = "ctx-sep";
+      ctxMenu.appendChild(s);
+    };
+    addBtn(tab.pinned ? "Unpin Tab" : "Pin Tab", () => send({ type: "toggle_pin_tab", id: tab.id }));
+    addBtn(tab.muted ? "Unmute Tab" : "Mute Tab", () => send({ type: "toggle_mute_tab", id: tab.id }));
+    addBtn("Never Sleep This Site", () => send({ type: "toggle_never_sleep_site", id: tab.id }));
+    addSep();
+    for (const g of ["Work", "Dev", "Read"]) {
+      addBtn((tab.group === g ? "✓ " : "") + "Group: " + g, () => send({ type: "set_tab_group", id: tab.id, group: g }));
+    }
+    if (tab.group) {
+      addBtn("Clear Group", () => send({ type: "set_tab_group", id: tab.id, group: null }));
+      addSep();
+      addBtn(collapsedGroups.has(tab.group) ? "Expand Group: " + tab.group : "Collapse Group: " + tab.group, () => {
+        if (collapsedGroups.has(tab.group)) collapsedGroups.delete(tab.group);
+        else collapsedGroups.add(tab.group);
+        for (const rec of tabNodes.values()) {
+          if (rec.tabRef) updateTabNode(rec, rec.tabRef);
+        }
+      });
+      addBtn("Sleep Group: " + tab.group, () => send({ type: "sleep_group", group: tab.group }));
+    }
+    ctxMenu.style.left = Math.min(x, window.innerWidth - 180) + "px";
+    ctxMenu.style.top = Math.min(y, 120) + "px";
+    ctxMenu.hidden = false;
+  }
 
   function send(msg) {
     window.ipc.postMessage(JSON.stringify(msg));
@@ -125,8 +174,14 @@
       }
     });
     el.addEventListener("mouseleave", clearHoverTimer);
+    el.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      clearHoverTimer();
+      const rec = tabNodes.get(tab.id);
+      if (rec && rec.tabRef) openTabContextMenu(e.clientX, e.clientY, rec.tabRef);
+    });
 
-    return { el, stateDot, iconSlot, title, lastFavicon: null, clearHoverTimer };
+    return { el, stateDot, iconSlot, title, lastFavicon: null, clearHoverTimer, tabRef: tab };
   }
 
   function ensureMuteBtn(rec, tab) {
@@ -150,14 +205,17 @@
   }
 
   function updateTabNode(rec, tab) {
+    rec.tabRef = tab;
     const state = tab.state || "live";
     rec.el.dataset.state = state;
     const wasActive = rec.el.classList.contains("active");
+    const isCollapsed = !!(tab.group && collapsedGroups.has(tab.group) && !tab.active);
 
     const nextClass =
       "tab" +
       (tab.active ? " active" : "") +
-      (state === "suspended" ? " suspended" : state === "sleeping" ? " sleeping" : "");
+      (state === "suspended" ? " suspended" : state === "sleeping" ? " sleeping" : "") +
+      (isCollapsed ? " group-collapsed" : "");
     if (rec.el.className !== nextClass) {
       rec.el.className = nextClass;
     }
@@ -171,16 +229,50 @@
       rec.stateDot.className = nextDotClass;
     }
 
-    const nextTitle = tab.title || "New Tab";
+    if (tab.group) {
+      if (!rec.groupTag) {
+        const gt = document.createElement("span");
+        gt.className = "tab-group-tag";
+        gt.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const g = rec.tabRef && rec.tabRef.group;
+          if (!g) return;
+          if (collapsedGroups.has(g)) collapsedGroups.delete(g);
+          else collapsedGroups.add(g);
+          for (const r of tabNodes.values()) {
+            if (r.tabRef) updateTabNode(r, r.tabRef);
+          }
+        });
+        rec.el.insertBefore(gt, rec.title);
+        rec.groupTag = gt;
+      }
+      rec.groupTag.hidden = false;
+      rec.groupTag.textContent = (tab.pinned ? "📌 " : "") + tab.group;
+      rec.groupTag.title = "Click to collapse/expand group '" + tab.group + "' (Right-click to sleep group)";
+    } else if (rec.groupTag) {
+      rec.groupTag.hidden = true;
+    }
+
+    const nextTitle = (tab.pinned && !tab.group ? "📌 " : "") + (tab.title || "New Tab");
     if (rec.title.textContent !== nextTitle) {
       rec.title.textContent = nextTitle;
     }
     ensureMuteBtn(rec, tab);
 
+    const ramHint =
+      state === "sleeping"
+        ? " | Est. RAM: ~0 MB (Sleeping)"
+        : state === "suspended"
+          ? " | Est. RAM: Low (Suspended)"
+          : lastLiveRamEstMb > 0
+            ? " | Est. RAM: ~" + lastLiveRamEstMb + " MB"
+            : "";
     const nextTooltip =
       (tab.title || tab.url) +
+      (tab.group ? " [Group: " + tab.group + "]" : "") +
       (state === "suspended" ? " [Suspended]" : state === "sleeping" ? " [Sleeping]" : "") +
-      (tab.no_sleep ? " [Audio/Protected]" : "");
+      (tab.no_sleep ? " [Audio/Protected]" : "") +
+      ramHint;
     if (rec.el.title !== nextTooltip) {
       rec.el.title = nextTooltip;
     }
@@ -318,6 +410,17 @@
       addressInput.select();
     } else if (msg.type === "memory_update" && msg.report) {
       const r = msg.report;
+      lastLiveRamEstMb = r.renderer_count > 0 ? Math.round(r.renderers_private_ws_mb / r.renderer_count) : 0;
+      for (const rec of tabNodes.values()) {
+        if (rec.tabRef && rec.el.dataset.state === "live") {
+          const t = rec.tabRef;
+          rec.el.title =
+            (t.title || t.url) +
+            (t.group ? " [Group: " + t.group + "]" : "") +
+            (t.no_sleep ? " [Audio/Protected]" : "") +
+            (lastLiveRamEstMb > 0 ? " | Est. RAM: ~" + lastLiveRamEstMb + " MB" : "");
+        }
+      }
       heavyBadge.hidden = !msg.heavy_warning;
       ramBadge.textContent = "RAM: " + Math.round(r.total_private_ws_mb) + " MB";
       ramBadge.title =
@@ -348,6 +451,9 @@
       quickSwitcher.hidden = !quickSwitcher.hidden;
       syncChromeHeightOuter();
       if (!quickSwitcher.hidden) { qsInput.value = ""; qsInput.focus(); }
+    } else if (msg.type === "toggle_find_bar") {
+      findBar.hidden = !findBar.hidden;
+      if (!findBar.hidden) { findInput.focus(); findInput.select(); }
     } else if (msg.type === "update_available") {
       latestUpdate = { version: msg.version, url: msg.url };
       updateText.textContent = "New version " + msg.version + " available";

@@ -1,8 +1,42 @@
 # Changelog
 
-## v0.1.0 (2026-12-15)
-- Multi-tab Rust browser built on `wry` (WebView2) and `tao` with lightweight HTML/CSS/JS chrome (`Lite` identity).
-- 3-tier tab lifecycle (`Live`, `Suspended` via `ICoreWebView2_3::TrySuspend`, `Sleeping` with disk JPEG `CapturePreview` snapshots).
-- Real-time Win32 memory monitor (`Private Working Set`, `Private Bytes`, `Working Set`, `memory_log.csv`) and automatic budget policy (`SOFT_LIMIT=430MB`, `HARD_LIMIT=480MB`, `PrivateBytesGuard=1536MB`).
-- Hover `Pre-wake` (>150ms, 10s TTL), atomic `session.json` save/restore (with `.bak` recovery), and `adblock-rust` (EasyList + EasyPrivacy + whitelist).
-- Core features: `lite://newtab`, `lite://history`, `lite://bookmarks`, `lite://settings`, `lite://diagnostics`, `Ctrl+F`, `Ctrl+D`, `Ctrl++/-/0`, and security hardening (strict CSP, bound `tab_id`/`sender_uri` IPC, navigation/scheme guards, sensitive query redaction).
+All notable changes to **SiftTab** are documented here.
+
+## [0.4.1] - Unreleased
+### Added
+- **Tab Groups context menu & actions:** right-click any tab to pin/unpin, mute/unmute, assign a group (`Work`, `Dev`, `Read`), or sleep an entire group in one click.
+- **In-page Find (`Ctrl+F`)** triggered from both the browser chrome and web pages.
+- **Per-tab RAM estimate** in each tab's tooltip (`~XX MB` for live tabs, low for suspended, `~0 MB` for sleeping) with zero extra OS polling.
+- **Export / Import Settings** (`lite://settings`) to back up and restore `sifttab-settings.json` with validation.
+- **Package manager manifests:** ready-to-submit `Scoop` (`packaging/scoop/sifttab.json`) and `winget` (`packaging/winget/`) templates.
+
+### Changed
+- Delayed startup GitHub update check from `1s` to `4s` so initial window startup stays snappy.
+
+## [0.4.0] - 2026-12-25
+### Added
+- Mute Tab (`ICoreWebView2_8::SetIsMuted` on Windows).
+- Fullscreen (`F11`) and DevTools (`F12`).
+- Homograph / IDN phishing URL warning guard (`is_homograph_spoof`).
+- Bookmarks shortcut (`Ctrl+Shift+B`).
+- Linux `.deb`, Fedora `.rpm`, and universal `AppImage` build targets in release CI.
+
+## [0.3.2] - 2026-12-25
+### Added
+- In-place SHA-256 verified self-updater with auto-restart (`src/updater.rs`).
+
+## [0.3.1] - 2026-12-25
+### Fixed
+- 20+ tab strip, drag-and-drop, RTL, private tab isolation, and sleep/wake race fixes.
+
+## [0.3.0] - 2026-12-25
+### Added
+- Netscape HTML bookmark import/export (`lite://bookmarks`), CI frontend syntax check, and GitHub issue/PR templates.
+
+## [0.2.0] - 2026-12-24
+### Added
+- Full rebrand to **SiftTab**, RAM Saver mode, sleep whitelist/blacklist, clear-on-exit, cache cap, Arabic/English UI direction toggle, and multi-size `.ico` icon.
+
+## [0.1.0] - 2026-12-24
+### Added
+- Initial public release with 3-tier tab sleeping, `adblock-rust`, segmented parallel downloader, and pre-download AV guard.

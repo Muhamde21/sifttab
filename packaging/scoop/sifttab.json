@@ -1,0 +1,27 @@
+{
+  "version": "0.4.0",
+  "description": "Ultra-light open-source Rust browser with 3-tier tab sleeping (<400 MB RAM for 20 tabs), adblock, parallel downloader & AV guard.",
+  "homepage": "https://github.com/Muhamde21/sifttab",
+  "license": "MIT|Apache-2.0",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/Muhamde21/sifttab/releases/download/v0.4.0/sifttab.exe",
+      "hash": "011172a6a98fc5e6fded9b1f1488b95ea6be087e8381818cdc18653612ea0d1c"
+    }
+  },
+  "bin": "sifttab.exe",
+  "shortcuts": [
+    [
+      "sifttab.exe",
+      "SiftTab"
+    ]
+  ],
+  "checkver": "github",
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/Muhamde21/sifttab/releases/download/v$version/sifttab.exe"
+      }
+    }
+  }
+}

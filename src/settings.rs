@@ -50,9 +50,10 @@ impl Default for Settings {
             policy_tick_secs: 2,
             adblock_enabled: true,
             adblock_whitelist: Vec::new(),
-            experimental_flags: vec![String::from(
-                "--autoplay-policy=document-user-activation-required",
-            )],
+            experimental_flags: vec![
+                String::from("--autoplay-policy=document-user-activation-required"),
+                String::from("--enable-quic"),
+            ],
             search_engine: String::from("duckduckgo"),
             performance_mode: false,
             download_connections: 4,

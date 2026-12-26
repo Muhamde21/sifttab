@@ -1,7 +1,7 @@
 # Lite Browser — Complete Progress & Microsoft Edge Comparison Report
 
 **Last Updated:** 2026-12-15 (`6460fe7` — Phase A Visual Design + White-Screen Fix + Instant Wake & Speed Optimizations)  
-**Project Path:** `C:\Users\muhamde\.gemini\antigravity\scratch\lite-browser`  
+**Project Path:** `<repo-root>/sifttab`  
 **Release Binary:** `target\release\lite-browser.exe` (**4.14 MB** / `4,337,664` bytes; `v0.1.0` baseline was `4.12 MB`)  
 **Edge Version Tested:** `159.0.4402.55` (`msedge.exe`)  
 **WebView2 Runtime:** `158.0.4370.61`  

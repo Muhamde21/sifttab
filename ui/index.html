@@ -163,6 +163,16 @@
       <button type="button" id="update-skip" title="Don't remind for this version">&times;</button>
     </div>
   </header>
+  <style>
+    #tab-ctx-menu[hidden]{display:none !important;}
+    #tab-ctx-menu{position:fixed;z-index:999;min-width:170px;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:4px;font-size:12px;color:var(--fg);}
+    #tab-ctx-menu button{display:block;width:100%;text-align:start;background:transparent;border:none;color:var(--fg);padding:5px 8px;border-radius:5px;cursor:pointer;font-size:12px;}
+    #tab-ctx-menu button:hover{background:var(--bg);}
+    .ctx-sep{height:1px;background:var(--border);margin:3px 4px;}
+    .tab-group-tag{font-size:10px;padding:0 5px;border-radius:4px;border:1px solid var(--accent);color:var(--accent);flex-shrink:0;cursor:pointer;line-height:1.4;}
+    .tab.group-collapsed{display:none !important;}
+  </style>
+  <div id="tab-ctx-menu" hidden></div>
   <script>/*__SCRIPT__*/</script>
 </body>
 </html>

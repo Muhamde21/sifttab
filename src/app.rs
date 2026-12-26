@@ -413,8 +413,50 @@ impl App {
                         }));
                     } catch (_) {}
                 }
+                // Essential-First Loading: keep 100% visual layout intact while deferring
+                // offscreen images/iframes, heavy media preloads, and preconnecting hovered links.
+                function prioritizeEssential() {
+                    if (location.protocol !== "http:" && location.protocol !== "https:") return;
+                    const foldY = (window.innerHeight || 900) * 1.1;
+                    try {
+                        document.querySelectorAll("img:not([loading])").forEach((img) => {
+                            const r = img.getBoundingClientRect();
+                            if (r.top > foldY) {
+                                img.setAttribute("loading", "lazy");
+                                if (!img.hasAttribute("decoding")) img.setAttribute("decoding", "async");
+                            } else if (!img.hasAttribute("decoding")) {
+                                img.setAttribute("decoding", "async");
+                            }
+                        });
+                        document.querySelectorAll("iframe:not([loading])").forEach((fr) => {
+                            const r = fr.getBoundingClientRect();
+                            if (r.top > foldY) fr.setAttribute("loading", "lazy");
+                        });
+                        document.querySelectorAll("video:not([preload]), audio:not([preload])").forEach((m) => {
+                            if (!m.autoplay) m.setAttribute("preload", "metadata");
+                        });
+                    } catch (_) {}
+                }
+                const preconnected = new Set();
+                window.addEventListener("pointerenter", (e) => {
+                    if (preconnected.size >= 16) return;
+                    const a = e.target && e.target.closest ? e.target.closest("a[href]") : null;
+                    if (!a || !a.href) return;
+                    try {
+                        const u = new URL(a.href);
+                        if ((u.protocol === "http:" || u.protocol === "https:") && u.origin !== location.origin && !preconnected.has(u.origin)) {
+                            preconnected.add(u.origin);
+                            const link = document.createElement("link");
+                            link.rel = "preconnect";
+                            link.href = u.origin;
+                            link.crossOrigin = "anonymous";
+                            document.head && document.head.appendChild(link);
+                        }
+                    } catch (_) {}
+                }, true);
                 window.addEventListener("DOMContentLoaded", () => {
                     sendMeta();
+                    prioritizeEssential();
                     if (post) {
                         try {
                             post(JSON.stringify({ type: "dom_ready" }));
@@ -451,6 +493,7 @@ impl App {
                     else if (e.ctrlKey && e.key.toLowerCase() === "l") action = "focus_address";
                     else if (e.ctrlKey && e.key.toLowerCase() === "j") action = "downloads";
                     else if (e.ctrlKey && e.key.toLowerCase() === "k") action = "quick_switcher";
+                    else if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === "f") action = "find";
                     else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "n") action = "new_private_tab";
                     else if (e.key === "F5" || (e.ctrlKey && e.key.toLowerCase() === "r")) action = "reload";
                     else if (e.altKey && e.key === "ArrowLeft") action = "back";
@@ -516,6 +559,8 @@ impl App {
                         .into_bytes()
                     } else if uri.contains("about") {
                         render_about_html().into_bytes()
+                    } else if uri.contains("stats") {
+                        render_stats_html(c.open_tabs, c.last_pws, &c.settings).into_bytes()
                     } else if uri.contains("extensions") {
                         render_extensions_html(c.settings.extensions_enabled).into_bytes()
                     } else if uri.contains("reading-list") {
@@ -615,6 +660,92 @@ impl App {
                     tab.pinned = !tab.pinned;
                     tab.no_sleep = tab.pinned;
                     self.session_dirty = true;
+                    self.sync_ui();
+                }
+            }
+            UiToRust::ToggleNeverSleepSite { id } => {
+                if let Some(url) = self
+                    .tab_manager
+                    .tabs
+                    .iter()
+                    .find(|t| t.id == id)
+                    .map(|t| t.url.clone())
+                {
+                    let host = url
+                        .strip_prefix("https://")
+                        .or_else(|| url.strip_prefix("http://"))
+                        .unwrap_or(&url)
+                        .split('/')
+                        .next()
+                        .unwrap_or("")
+                        .trim()
+                        .to_ascii_lowercase();
+                    if !host.is_empty() && !url.starts_with("lite://") {
+                        let added = if let Some(pos) = self
+                            .settings
+                            .sleep_whitelist
+                            .iter()
+                            .position(|x| x.eq_ignore_ascii_case(&host))
+                        {
+                            self.settings.sleep_whitelist.remove(pos);
+                            false
+                        } else {
+                            self.settings.sleep_whitelist.push(host.clone());
+                            true
+                        };
+                        self.settings.save(&self.settings_path);
+                        if let Ok(mut c) = self.lite_cache.write() {
+                            c.settings = self.settings.clone();
+                        }
+                        if let Some(tab) = self.tab_manager.get_mut(id) {
+                            if added {
+                                tab.no_sleep = true;
+                            }
+                        }
+                        self.sync_ui();
+                        self.emit_download_toast(
+                            "started",
+                            &host,
+                            if added {
+                                "Added to never-sleep whitelist"
+                            } else {
+                                "Removed from never-sleep whitelist"
+                            },
+                        );
+                    }
+                }
+            }
+            UiToRust::SetTabGroup { id, group } => {
+                if let Some(tab) = self.tab_manager.get_mut(id) {
+                    tab.group = group
+                        .map(|g| g.trim().chars().take(16).collect::<String>())
+                        .filter(|g| !g.is_empty());
+                    self.session_dirty = true;
+                    self.sync_ui();
+                }
+            }
+            UiToRust::SleepGroup { group } => {
+                let target = group.trim().to_string();
+                let active_id = self.tab_manager.active_id;
+                let mut changed = false;
+                let ids: Vec<u32> = self
+                    .tab_manager
+                    .tabs
+                    .iter()
+                    .filter(|t| {
+                        t.group.as_deref() == Some(target.as_str())
+                            && Some(t.id) != active_id
+                            && !t.pinned
+                            && !t.no_sleep
+                            && t.view.is_some()
+                    })
+                    .map(|t| t.id)
+                    .collect();
+                for id in ids {
+                    self.sleep_tab(id);
+                    changed = true;
+                }
+                if changed {
                     self.sync_ui();
                 }
             }
@@ -986,6 +1117,13 @@ impl App {
                                 .evaluate_script(&format!("window.__onRustMessage({p});"));
                         }
                     }
+                    "find" => {
+                        if let Ok(p) = serde_json::to_string(&RustToUi::ToggleFindBar) {
+                            let _ = self
+                                .chrome_view
+                                .evaluate_script(&format!("window.__onRustMessage({p});"));
+                        }
+                    }
                     "fullscreen" => self.handle_ui_message(UiToRust::ToggleFullscreen),
                     "devtools" => self.handle_ui_message(UiToRust::OpenDevTools),
                     "bookmarks_bar" => {
@@ -1079,6 +1217,84 @@ impl App {
                     let _ = self.create_tab(Some(url), false);
                 }
             }
+            PageToRust::SettingsCommand { action, path } => {
+                let is_settings_origin = sender_uri.starts_with("lite://settings")
+                    && self.tab_manager.active_id == Some(tab_id);
+                if is_settings_origin {
+                    match action.as_str() {
+                        "export" => {
+                            let out = resolve_downloads_dir().join("sifttab-settings.json");
+                            if let Ok(json) = serde_json::to_string_pretty(&self.settings) {
+                                if std::fs::write(&out, json).is_ok() {
+                                    self.emit_download_toast(
+                                        "started",
+                                        "sifttab-settings.json",
+                                        "Exported settings to Downloads",
+                                    );
+                                }
+                            }
+                        }
+                        "import" => {
+                            if let Some(p) = path {
+                                if let Ok(valid) =
+                                    crate::ipc::validate_import_path(&p, "json", 1_048_576)
+                                {
+                                    if let Ok(raw) = std::fs::read_to_string(&valid) {
+                                        match serde_json::from_str::<Settings>(&raw) {
+                                            Ok(parsed) => {
+                                                self.settings = parsed;
+                                                self.download_manager.update_config(
+                                                    DownloaderConfig {
+                                                        connections: self
+                                                            .settings
+                                                            .download_connections,
+                                                        max_concurrent: self
+                                                            .settings
+                                                            .max_concurrent_downloads,
+                                                        speed_limit_kbps: self
+                                                            .settings
+                                                            .download_speed_limit_kbps,
+                                                    },
+                                                );
+                                                *self.adblocker.enabled.borrow_mut() =
+                                                    self.settings.adblock_enabled;
+                                                self.settings.save(&self.settings_path);
+                                                if let Ok(mut c) = self.lite_cache.write() {
+                                                    c.settings = self.settings.clone();
+                                                }
+                                                self.sync_ui();
+                                                self.emit_download_toast(
+                                                    "started",
+                                                    "sifttab-settings.json",
+                                                    "Settings imported successfully",
+                                                );
+                                            }
+                                            Err(_) => {
+                                                self.emit_download_toast(
+                                                    "blocked",
+                                                    "sifttab-settings.json",
+                                                    "Invalid settings JSON file",
+                                                );
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    self.emit_download_toast(
+                                        "blocked",
+                                        "sifttab-settings.json",
+                                        "Blocked invalid or oversized import path",
+                                    );
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                } else {
+                    log::warn!(
+                        "Blocked unauthorized settings_command IPC from tab {tab_id} ({sender_uri})"
+                    );
+                }
+            }
             PageToRust::ResetSettings => {
                 let is_settings_origin = sender_uri.starts_with("lite://settings")
                     && self.tab_manager.active_id == Some(tab_id);
@@ -1146,26 +1362,35 @@ impl App {
                         }
                         "import" => {
                             if let Some(p) = path {
-                                let clean = p.trim().trim_matches('"');
-                                if let Ok(raw) = std::fs::read_to_string(clean) {
-                                    let imported = storage::import_bookmarks_html(&raw);
-                                    let mut added = 0usize;
-                                    for b in imported {
-                                        if !self.bookmarks.iter().any(|x| x.url == b.url) {
-                                            self.bookmarks.push(b);
-                                            added += 1;
+                                if let Ok(valid) =
+                                    crate::ipc::validate_import_path(&p, "html", 10_485_760)
+                                {
+                                    if let Ok(raw) = std::fs::read_to_string(&valid) {
+                                        let imported = storage::import_bookmarks_html(&raw);
+                                        let mut added = 0usize;
+                                        for b in imported {
+                                            if !self.bookmarks.iter().any(|x| x.url == b.url) {
+                                                self.bookmarks.push(b);
+                                                added += 1;
+                                            }
                                         }
+                                        if let Ok(json) = serde_json::to_string(&self.bookmarks) {
+                                            let _ = std::fs::write(&self.bookmarks_path, json);
+                                        }
+                                        if let Ok(mut c) = self.lite_cache.write() {
+                                            c.bookmarks = self.bookmarks.clone();
+                                        }
+                                        self.emit_download_toast(
+                                            "started",
+                                            "Bookmarks Imported",
+                                            &format!("Added {added} new bookmark(s)"),
+                                        );
                                     }
-                                    if let Ok(json) = serde_json::to_string(&self.bookmarks) {
-                                        let _ = std::fs::write(&self.bookmarks_path, json);
-                                    }
-                                    if let Ok(mut c) = self.lite_cache.write() {
-                                        c.bookmarks = self.bookmarks.clone();
-                                    }
+                                } else {
                                     self.emit_download_toast(
-                                        "started",
-                                        "Bookmarks Imported",
-                                        &format!("Added {added} new bookmark(s)"),
+                                        "blocked",
+                                        "bookmarks.html",
+                                        "Blocked invalid or oversized import path",
                                     );
                                 }
                             }
@@ -2659,7 +2884,7 @@ button{{padding:8px 16px;border:none;border-radius:6px;background:#12a594;color:
 button.sec{{background:#3d4048;color:#f2f4f8;}}
 </style></head><body>
 <h2>SiftTab Settings</h2>
-<div class='card'><b>Live Stats:</b> {open_tabs} open tabs | Private WS: {last_pws:.1} MB | <a href='lite://reading-list' style='color:#12a594;text-decoration:none;'>Reading List</a> &middot; <a href='lite://extensions' style='color:#12a594;text-decoration:none;'>Extensions</a> &middot; <a href='lite://about' style='color:#12a594;text-decoration:none;'>About &amp; Licenses</a></div>
+<div class='card'><b>Live Stats:</b> {open_tabs} open tabs | Private WS: {last_pws:.1} MB | <a href='lite://stats' style='color:#12a594;text-decoration:none;'>Stats</a> &middot; <a href='lite://reading-list' style='color:#12a594;text-decoration:none;'>Reading List</a> &middot; <a href='lite://extensions' style='color:#12a594;text-decoration:none;'>Extensions</a> &middot; <a href='lite://about' style='color:#12a594;text-decoration:none;'>About &amp; Licenses</a></div>
 <div class='card'>
   <h3>Memory &amp; Performance</h3>
   <label>Budget (MB) <input id='budget' type='number' value='{}'></label>
@@ -2697,10 +2922,23 @@ button.sec{{background:#3d4048;color:#f2f4f8;}}
 </div>
 <button onclick='save()'>Save</button>
 <button class='sec' onclick='reset()'>Restore Defaults</button>
+<button class='sec' onclick='exportCfg()'>Export JSON</button>
+<button class='sec' onclick='importCfg()'>Import JSON</button>
 <span id='msg'></span>
 <script>
 document.getElementById('engine').value = '{}';
 document.getElementById('ui_lang').value = '{}';
+function exportCfg() {{
+  window.ipc.postMessage(JSON.stringify({{ type:'settings_command', action:'export', path:null }}));
+  document.getElementById('msg').textContent = 'Exported sifttab-settings.json to Downloads!';
+}}
+function importCfg() {{
+  var p = prompt('Enter full path to sifttab-settings.json:');
+  if (p) {{
+    window.ipc.postMessage(JSON.stringify({{ type:'settings_command', action:'import', path:p }}));
+    setTimeout(function(){{ location.reload(); }}, 300);
+  }}
+}}
 function save() {{
   window.ipc.postMessage(JSON.stringify({{
     type:'save_settings',
@@ -2802,6 +3040,36 @@ fn render_bookmarks_html(bookmarks: &[Bookmark]) -> String {
         <ul>{rows}</ul>\
         <script>function bm(action,path){{window.ipc.postMessage(JSON.stringify({{type:'bookmark_command',action,path:path||null}}));if(action==='import')setTimeout(()=>location.reload(),250);}}</script>\
         </body></html>"
+    )
+}
+
+fn render_stats_html(open_tabs: usize, last_pws: f64, settings: &Settings) -> String {
+    let budget = settings.budget_mb.min(500.0);
+    let pct = if budget > 0.0 {
+        ((last_pws / budget) * 100.0).min(100.0)
+    } else {
+        0.0
+    };
+    let status = if last_pws <= budget {
+        "Within 500 MB target"
+    } else {
+        "Above target — trimming active"
+    };
+    format!(
+        "<!DOCTYPE html><html><head><meta charset='utf-8'><title>SiftTab Stats</title>\
+        <style>body{{margin:0;padding:32px;background:#0e1419;color:#e6edf3;font:14px system-ui,Segoe UI,sans-serif;}}\
+        .card{{max-width:700px;background:#141b22;border:1px solid #263540;border-radius:10px;padding:18px;margin-bottom:14px;}}\
+        .bar{{height:12px;background:#1f2a33;border-radius:6px;overflow:hidden;margin-top:8px;}}\
+        .fill{{height:100%;background:#12a594;width:{pct:.1}%;}}</style></head><body>\
+        <h2>SiftTab Local Stats</h2>\
+        <div class='card'><b>Memory Target:</b> {last_pws:.1} MB / {budget:.0} MB ({status})\
+        <div class='bar'><div class='fill'></div></div></div>\
+        <div class='card'><b>Open Tabs:</b> {open_tabs} &middot; <b>Max Live:</b> {} &middot; <b>Max Suspended:</b> {} &middot; <b>Never-Sleep Sites:</b> {}</div>\
+        <div class='card'><b>Address-Bar Bangs:</b> <code>!gh</code> GitHub &middot; <code>!yt</code> YouTube &middot; <code>!w</code> Wikipedia &middot; <code>!rs</code> crates.io &middot; <code>!ddg</code> DuckDuckGo</div>\
+        </body></html>",
+        settings.max_live,
+        settings.max_suspended,
+        settings.sleep_whitelist.len(),
     )
 }
 
