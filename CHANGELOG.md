@@ -2,6 +2,10 @@
 
 All notable changes to **SiftTab** are documented here.
 
+## [0.4.3] - 2026-12-27
+### Added
+- **Downloads Dropdown Popup:** auto-opens right under the Downloads button when a download starts or is blocked, showing live progress, speed (`MB/s`), `Open file` / `Folder` actions, strikethrough status for blocked/removed files, folder shortcut, and `All` (`lite://downloads`) link.
+
 ## [0.4.2] - 2026-12-27
 ### Added
 - **Workspaces (`lite://workspaces`):** save named groups of open tabs; restored background tabs start **sleeping** to keep RAM minimal.

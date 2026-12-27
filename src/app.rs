@@ -780,6 +780,26 @@ impl App {
             UiToRust::OpenDownloads => {
                 let _ = self.create_tab(Some(String::from("lite://downloads")), true);
             }
+            UiToRust::RequestDownloadsPopup => {
+                self.emit_downloads_popup(false);
+            }
+            UiToRust::OpenDownloadFile { id } => {
+                let _ = self.download_manager.open_file(id);
+            }
+            UiToRust::OpenDownloadFolder { id } => {
+                let _ = self.download_manager.open_folder(id);
+            }
+            UiToRust::OpenDownloadsFolder => {
+                let dir = resolve_downloads_dir();
+                #[cfg(windows)]
+                {
+                    let _ = std::process::Command::new("explorer.exe").arg(&dir).spawn();
+                }
+                #[cfg(not(windows))]
+                {
+                    let _ = std::process::Command::new("xdg-open").arg(&dir).spawn();
+                }
+            }
             UiToRust::DismissUpdate { version } => {
                 self.settings.skipped_update_version = Some(version);
                 self.settings.save(&self.settings_path);
@@ -808,7 +828,7 @@ impl App {
                 self.sync_ui();
             }
             UiToRust::SetChromeExtraHeight { extra_h } => {
-                self.chrome_extra_h = extra_h.min(120);
+                self.chrome_extra_h = extra_h.min(380);
                 self.resize();
             }
             UiToRust::ToggleMuteTab { id } => {
@@ -2232,6 +2252,18 @@ impl App {
         }
     }
 
+    fn emit_downloads_popup(&self, auto_open: bool) {
+        let mut items = self.download_manager.list_views();
+        items.reverse();
+        items.truncate(10);
+        let msg = RustToUi::DownloadsPopup { items, auto_open };
+        if let Ok(payload) = serde_json::to_string(&msg) {
+            let _ = self
+                .chrome_view
+                .evaluate_script(&format!("window.__onRustMessage({payload});"));
+        }
+    }
+
     fn emit_download_toast(&self, kind: &str, file_name: &str, message: &str) {
         let msg = RustToUi::DownloadToast {
             kind: kind.to_string(),
@@ -2242,6 +2274,9 @@ impl App {
             let _ = self
                 .chrome_view
                 .evaluate_script(&format!("window.__onRustMessage({payload});"));
+        }
+        if kind == "started" || kind == "blocked" || kind == "threat" {
+            self.emit_downloads_popup(true);
         }
     }
 

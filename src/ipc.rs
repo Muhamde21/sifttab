@@ -18,6 +18,10 @@ pub enum UiToRust {
     SleepGroup { group: String },
     ToggleReadingList,
     OpenDownloads,
+    RequestDownloadsPopup,
+    OpenDownloadFile { id: u64 },
+    OpenDownloadFolder { id: u64 },
+    OpenDownloadsFolder,
     PrintToPdf,
     DismissUpdate { version: String },
     OpenUpdateUrl { url: String },
@@ -165,6 +169,10 @@ pub enum RustToUi {
         kind: String,
         file_name: String,
         message: String,
+    },
+    DownloadsPopup {
+        items: Vec<crate::downloader::DownloadItemView>,
+        auto_open: bool,
     },
     UpdateAvailable {
         version: String,

@@ -163,8 +163,43 @@
       <button type="button" id="update-skip" title="Don't remind for this version">&times;</button>
     </div>
     <div id="bookmarks-bar" hidden style="display:flex;align-items:center;gap:6px;padding:3px 12px;border-top:1px solid var(--border);background:var(--surface);overflow-x:auto;font-size:11px;"></div>
+    <div id="dl-popup" hidden>
+      <div class="dlp-head">
+        <span class="dlp-title">Downloads</span>
+        <div class="dlp-actions">
+          <button type="button" id="dlp-folder" class="dlp-icon" title="Open Downloads folder">📁</button>
+          <button type="button" id="dlp-all" class="dlp-link" title="Open full Downloads page (Ctrl+J)">All</button>
+          <button type="button" id="dlp-close" class="dlp-icon" title="Close (Esc)">&times;</button>
+        </div>
+      </div>
+      <div id="dlp-list" class="dlp-list"></div>
+    </div>
   </header>
   <style>
+    #dl-popup[hidden]{display:none !important;}
+    #dl-popup{position:fixed;top:82px;right:12px;width:330px;max-height:330px;background:var(--surface);border:1px solid var(--border);border-radius:8px;z-index:950;display:flex;flex-direction:column;overflow:hidden;color:var(--fg);}
+    html[dir="rtl"] #dl-popup{right:auto;left:12px;}
+    .dlp-head{display:flex;align-items:center;justify-content:space-between;padding:8px 12px;border-bottom:1px solid var(--border);}
+    .dlp-title{font-size:13px;font-weight:700;}
+    .dlp-actions{display:flex;align-items:center;gap:6px;}
+    .dlp-icon{background:transparent;border:1px solid transparent;color:var(--fg);cursor:pointer;border-radius:5px;padding:2px 6px;font-size:12px;}
+    .dlp-icon:hover{background:var(--bg);border-color:var(--border);}
+    .dlp-link{background:transparent;border:1px solid var(--border);color:var(--accent);cursor:pointer;border-radius:5px;padding:2px 8px;font-size:11px;font-weight:600;}
+    .dlp-link:hover{background:var(--bg);}
+    .dlp-list{overflow-y:auto;max-height:282px;padding:4px 0;}
+    .dlp-item{display:flex;align-items:flex-start;gap:10px;padding:8px 12px;border-bottom:1px solid rgba(127,127,127,0.08);}
+    .dlp-item:last-child{border-bottom:none;}
+    .dlp-dot{width:10px;height:10px;border-radius:50%;background:var(--accent);margin-top:4px;flex-shrink:0;}
+    .dlp-dot.bad{background:var(--danger,#e5484d);}
+    .dlp-dot.done{background:var(--accent);}
+    .dlp-body{flex:1;min-width:0;}
+    .dlp-name{font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+    .dlp-name.strike{text-decoration:line-through;color:var(--muted);}
+    .dlp-meta{font-size:11px;color:var(--muted);margin-top:2px;display:flex;align-items:center;gap:8px;}
+    .dlp-open{color:var(--accent);background:none;border:none;padding:0;font-size:11px;cursor:pointer;text-decoration:underline;}
+    .dlp-bar{height:3px;background:var(--bg);border-radius:2px;overflow:hidden;margin-top:5px;}
+    .dlp-fill{height:100%;background:var(--accent);}
+    .dlp-empty{padding:18px 12px;text-align:center;font-size:12px;color:var(--muted);}
     #bookmarks-bar[hidden]{display:none !important;}
     .bm-chip{padding:2px 8px;border-radius:4px;border:1px solid var(--border);background:var(--bg);color:var(--fg);cursor:pointer;white-space:nowrap;max-width:160px;overflow:hidden;text-overflow:ellipsis;font-size:11px;}
     .bm-chip:hover{border-color:var(--accent);}

@@ -15,6 +15,109 @@
   const qsInput = document.getElementById("qs-input");
   const updatePill = document.getElementById("update-pill");
   const bookmarksBar = document.getElementById("bookmarks-bar");
+  const dlPopup = document.getElementById("dl-popup");
+  const dlpList = document.getElementById("dlp-list");
+  const dlpFolder = document.getElementById("dlp-folder");
+  const dlpAll = document.getElementById("dlp-all");
+  const dlpClose = document.getElementById("dlp-close");
+  let dlPollTimer = null;
+
+  function formatBytesShort(n) {
+    if (!n || n <= 0) return "0 B";
+    if (n < 1024) return n + " B";
+    if (n < 1048576) return (n / 1024).toFixed(1) + " KB";
+    return (n / 1048576).toFixed(1) + " MB";
+  }
+
+  function renderDownloadsPopup(items) {
+    if (!dlpList) return;
+    dlpList.innerHTML = "";
+    if (!items || items.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "dlp-empty";
+      empty.textContent = "No recent downloads";
+      dlpList.appendChild(empty);
+      return;
+    }
+    let hasActive = false;
+    for (const it of items) {
+      const st = String(it.status || "").toLowerCase();
+      const isBad = st.includes("fail") || st.includes("cancel") || st.includes("block");
+      const isDone = st.includes("complet");
+      const isActive = st.includes("download") || st.includes("probing") || st.includes("queued") || st.includes("scan");
+      if (isActive) hasActive = true;
+
+      const row = document.createElement("div");
+      row.className = "dlp-item";
+
+      const dot = document.createElement("span");
+      dot.className = "dlp-dot" + (isBad ? " bad" : isDone ? " done" : "");
+      row.appendChild(dot);
+
+      const body = document.createElement("div");
+      body.className = "dlp-body";
+
+      const name = document.createElement("div");
+      name.className = "dlp-name" + (isBad ? " strike" : "");
+      name.textContent = it.file_name || "Download";
+      name.title = it.file_name || "";
+      body.appendChild(name);
+
+      const meta = document.createElement("div");
+      meta.className = "dlp-meta";
+      if (isDone) {
+        const openBtn = document.createElement("button");
+        openBtn.type = "button";
+        openBtn.className = "dlp-open";
+        openBtn.textContent = "Open file";
+        openBtn.addEventListener("click", () => send({ type: "open_download_file", id: it.id }));
+        meta.appendChild(openBtn);
+        const dirBtn = document.createElement("button");
+        dirBtn.type = "button";
+        dirBtn.className = "dlp-open";
+        dirBtn.textContent = "Folder";
+        dirBtn.addEventListener("click", () => send({ type: "open_download_folder", id: it.id }));
+        meta.appendChild(dirBtn);
+      } else if (isBad) {
+        meta.textContent = it.error_message || "Removed";
+      } else if (it.total_bytes) {
+        const pct = Math.min(100, Math.round((it.downloaded_bytes / it.total_bytes) * 100));
+        meta.textContent = pct + "% · " + formatBytesShort(it.speed_bps) + "/s";
+      } else {
+        meta.textContent = formatBytesShort(it.downloaded_bytes) + (it.speed_bps ? " · " + formatBytesShort(it.speed_bps) + "/s" : "");
+      }
+      body.appendChild(meta);
+
+      if (isActive && it.total_bytes) {
+        const pct = Math.min(100, Math.round((it.downloaded_bytes / it.total_bytes) * 100));
+        const bar = document.createElement("div");
+        bar.className = "dlp-bar";
+        const fill = document.createElement("div");
+        fill.className = "dlp-fill";
+        fill.style.width = pct + "%";
+        bar.appendChild(fill);
+        body.appendChild(bar);
+      }
+
+      row.appendChild(body);
+      dlpList.appendChild(row);
+    }
+    if (dlPopup && !dlPopup.hidden && hasActive && !dlPollTimer) {
+      dlPollTimer = setTimeout(() => {
+        dlPollTimer = null;
+        if (dlPopup && !dlPopup.hidden) send({ type: "request_downloads_popup" });
+      }, 700);
+    }
+  }
+
+  function closeDownloadsPopup() {
+    if (dlPollTimer) { clearTimeout(dlPollTimer); dlPollTimer = null; }
+    if (dlPopup) dlPopup.hidden = true;
+    syncChromeHeightOuter();
+  }
+  if (dlpClose) dlpClose.addEventListener("click", closeDownloadsPopup);
+  if (dlpFolder) dlpFolder.addEventListener("click", () => { send({ type: "open_downloads_folder" }); });
+  if (dlpAll) dlpAll.addEventListener("click", () => { closeDownloadsPopup(); send({ type: "open_downloads" }); });
   const updateText = document.getElementById("update-text");
   const updateOpen = document.getElementById("update-open");
   const updateSkip = document.getElementById("update-skip");
@@ -58,7 +161,7 @@
   }
   document.addEventListener("click", hideCtxMenu);
   window.addEventListener("blur", hideCtxMenu);
-  window.addEventListener("keydown", (e) => { if (e.key === "Escape") hideCtxMenu(); });
+  window.addEventListener("keydown", (e) => { if (e.key === "Escape") { hideCtxMenu(); closeDownloadsPopup(); } });
 
   function openTabContextMenu(x, y, tab) {
     if (!ctxMenu) return;
@@ -452,6 +555,14 @@
       permText.textContent = (msg.origin || "This site") + " requests " + (msg.kind || "permission");
       permBar.hidden = false;
       syncChromeHeightOuter();
+    } else if (msg.type === "downloads_popup") {
+      if (dlPopup) {
+        if (msg.auto_open) dlPopup.hidden = false;
+        if (!dlPopup.hidden) {
+          renderDownloadsPopup(msg.items || []);
+          syncChromeHeightOuter();
+        }
+      }
     } else if (msg.type === "download_toast") {
       dlToastTitle.textContent = msg.file_name || "Download";
       dlToastMsg.textContent = msg.message || "";
@@ -497,6 +608,7 @@
     if (quickSwitcher && !quickSwitcher.hidden) extra += 38;
     if (updatePill && !updatePill.hidden) extra += 32;
     if (bookmarksBar && !bookmarksBar.hidden) extra += 28;
+    if (dlPopup && !dlPopup.hidden) extra = Math.max(extra, Math.min(350, (dlPopup.offsetHeight || 220) + 14));
     if (suggestionsEl && !suggestionsEl.hidden) {
       extra = Math.max(extra, suggestionsEl.offsetHeight || 0);
     }
@@ -551,7 +663,16 @@
   reloadBtn.addEventListener("click", () => send({ type: "reload" }));
   adblockBadge.addEventListener("click", () => send({ type: "toggle_whitelist" }));
   starBtn.addEventListener("click", () => send({ type: "toggle_bookmark" }));
-  downloadsBtn.addEventListener("click", () => send({ type: "new_tab", url: "lite://downloads" }));
+  downloadsBtn.addEventListener("click", () => {
+    if (dlPopup) {
+      dlPopup.hidden = !dlPopup.hidden;
+      if (!dlPopup.hidden) send({ type: "request_downloads_popup" });
+      else if (dlPollTimer) { clearTimeout(dlPollTimer); dlPollTimer = null; }
+      syncChromeHeightOuter();
+    } else {
+      send({ type: "new_tab", url: "lite://downloads" });
+    }
+  });
   settingsBtn.addEventListener("click", () => send({ type: "new_tab", url: "lite://settings" }));
   addressInput.addEventListener("input", () => send({ type: "address_query", query: addressInput.value }));
   addressInput.addEventListener("blur", () => {
