@@ -2,7 +2,7 @@
 ; Bundles sifttab.exe, licenses, docs, icon, and the official WebView2 Evergreen Bootstrapper.
 
 #define MyAppName "SiftTab"
-#define MyAppVersion "0.4.3"
+#define MyAppVersion "0.4.4"
 #define MyAppPublisher "SiftTab Contributors"
 #define MyAppURL "https://github.com/Muhamde21/sifttab"
 #define MyAppExeName "sifttab.exe"

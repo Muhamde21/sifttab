@@ -26,19 +26,50 @@ pub struct SavedSession {
     pub closed_urls: Vec<String>,
 }
 
-/// Atomically writes `session` to `path` via a temporary `.tmp` file + rename.
+/// Atomically writes `session` to `path` via a temporary `.tmp` file + atomic replace.
+/// Never deletes the existing session file before the replacement is committed.
 pub fn save_atomic(path: &Path, session: &SavedSession) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let tmp_path = path.with_extension("json.tmp");
     let json = serde_json::to_string_pretty(session).map_err(|e| e.to_string())?;
-    fs::write(&tmp_path, json).map_err(|e| e.to_string())?;
-
-    if path.exists() {
-        let _ = fs::remove_file(path);
+    {
+        let mut f = fs::File::create(&tmp_path).map_err(|e| e.to_string())?;
+        std::io::Write::write_all(&mut f, json.as_bytes()).map_err(|e| e.to_string())?;
+        let _ = f.sync_all();
     }
-    fs::rename(&tmp_path, path).map_err(|e| e.to_string())?;
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::core::PCWSTR;
+        use windows::Win32::Storage::FileSystem::{
+            MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+        };
+        let src: Vec<u16> = tmp_path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let dst: Vec<u16> = path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        unsafe {
+            MoveFileExW(
+                PCWSTR(src.as_ptr()),
+                PCWSTR(dst.as_ptr()),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+            .map_err(|e| e.to_string())?;
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        fs::rename(&tmp_path, path).map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 

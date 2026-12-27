@@ -39,7 +39,7 @@ pub fn add_or_remove_reading_list(
     url: &str,
     title: &str,
 ) -> bool {
-    let clean = sanitize_history_url(url);
+    let clean = url.trim().to_string();
     if let Some(pos) = items.iter().position(|i| i.url == clean) {
         items.remove(pos);
         save_json(path, items);
@@ -112,15 +112,29 @@ pub fn strip_tracking_params(url: &str) -> String {
 }
 
 /// Upgrades plain `http://` URLs to `https://` when HTTPS-Only mode is enabled
-/// (skips localhost / loopback addresses so local dev servers keep working).
+/// (skips localhost, loopback, `.local`, and RFC1918 private LAN/router addresses).
 pub fn upgrade_to_https(url: &str) -> String {
     let trimmed = url.trim();
     if let Some(rest) = trimmed.strip_prefix("http://") {
-        let host = rest.split('/').next().unwrap_or(rest).to_ascii_lowercase();
+        let authority = rest.split('/').next().unwrap_or(rest).to_ascii_lowercase();
+        let host = if authority.starts_with('[') {
+            authority.split(']').next().unwrap_or(&authority).to_string() + "]"
+        } else {
+            authority.split(':').next().unwrap_or(&authority).to_string()
+        };
+        let is_private_rfc1918 = if let Ok(ip) = host.parse::<std::net::Ipv4Addr>() {
+            let o = ip.octets();
+            o[0] == 127
+                || o[0] == 10
+                || (o[0] == 192 && o[1] == 168)
+                || (o[0] == 172 && (16..=31).contains(&o[1]))
+        } else {
+            false
+        };
         let is_local = host == "localhost"
-            || host.starts_with("localhost:")
-            || host.starts_with("127.")
-            || host.starts_with("[::1]");
+            || host == "[::1]"
+            || host.ends_with(".local")
+            || is_private_rfc1918;
         if !is_local {
             return format!("https://{rest}");
         }
@@ -344,8 +358,11 @@ pub fn save_workspace(path: &Path, name: &str, urls: Vec<String>) -> bool {
     }
     let clean_urls: Vec<String> = urls
         .into_iter()
-        .map(|u| sanitize_history_url(&u))
-        .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+        .map(|u| u.trim().to_string())
+        .filter(|u| {
+            let l = u.to_ascii_lowercase();
+            l.starts_with("http://") || l.starts_with("https://")
+        })
         .take(30)
         .collect();
     if clean_urls.is_empty() {
@@ -462,6 +479,17 @@ mod tests {
         assert_eq!(loaded[0].urls.len(), 1);
         assert!(delete_workspace(&ws_path, "dev"));
         assert!(load_workspaces(&ws_path).is_empty());
+
+        // Ensure query params are preserved (not replaced with [REDACTED]) in saved Workspaces/Reading List
+        let keep_url = "https://example.com/doc?code=keepme&key=123";
+        assert!(save_workspace(&ws_path, "Keep", vec![keep_url.into()]));
+        assert_eq!(load_workspaces(&ws_path)[0].urls[0], keep_url);
+
+        // Private LAN / router addresses must not be forced to https://
+        assert_eq!(upgrade_to_https("http://192.168.1.1"), "http://192.168.1.1");
+        assert_eq!(upgrade_to_https("http://10.0.0.1:8080/ui"), "http://10.0.0.1:8080/ui");
+        assert_eq!(upgrade_to_https("http://router.local"), "http://router.local");
+        assert_eq!(upgrade_to_https("http://example.com"), "https://example.com");
 
         let _ = fs::remove_dir_all(&dir);
     }

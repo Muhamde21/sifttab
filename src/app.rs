@@ -1195,7 +1195,7 @@ impl App {
                 sleep_blacklist,
                 ui_lang,
             } => {
-                let is_settings_origin = sender_uri.starts_with("lite://settings")
+                let is_settings_origin = crate::ipc::is_lite_page_origin(sender_uri, "settings")
                     && self.tab_manager.active_id == Some(tab_id);
                 if is_settings_origin {
                     self.settings.budget_mb = budget_mb.clamp(200.0, 4096.0);
@@ -1255,7 +1255,7 @@ impl App {
                 }
             }
             PageToRust::SettingsCommand { action, path } => {
-                let is_settings_origin = sender_uri.starts_with("lite://settings")
+                let is_settings_origin = crate::ipc::is_lite_page_origin(sender_uri, "settings")
                     && self.tab_manager.active_id == Some(tab_id);
                 if is_settings_origin {
                     match action.as_str() {
@@ -1333,7 +1333,7 @@ impl App {
                 }
             }
             PageToRust::WorkspaceCommand { action, name } => {
-                let is_ws_origin = sender_uri.starts_with("lite://workspaces")
+                let is_ws_origin = crate::ipc::is_lite_page_origin(sender_uri, "workspaces")
                     && self.tab_manager.active_id == Some(tab_id);
                 if is_ws_origin {
                     let ws_path = resolve_data_root().join("workspaces.json");
@@ -1387,7 +1387,7 @@ impl App {
                 }
             }
             PageToRust::ResetSettings => {
-                let is_settings_origin = sender_uri.starts_with("lite://settings")
+                let is_settings_origin = crate::ipc::is_lite_page_origin(sender_uri, "settings")
                     && self.tab_manager.active_id == Some(tab_id);
                 if is_settings_origin {
                     self.settings = Settings::default();
@@ -1414,7 +1414,7 @@ impl App {
                 url,
                 sha256,
             } => {
-                let is_dl_origin = sender_uri.starts_with("lite://downloads")
+                let is_dl_origin = crate::ipc::is_lite_page_origin(sender_uri, "downloads")
                     && self.tab_manager.active_id == Some(tab_id);
                 if is_dl_origin {
                     self.handle_download_command(&action, id, url, sha256);
@@ -1425,7 +1425,7 @@ impl App {
                 }
             }
             PageToRust::ExtensionCommand { action, path, name } => {
-                let is_ext_origin = sender_uri.starts_with("lite://extensions")
+                let is_ext_origin = crate::ipc::is_lite_page_origin(sender_uri, "extensions")
                     && self.tab_manager.active_id == Some(tab_id);
                 if is_ext_origin {
                     self.handle_extension_command(&action, path, name);
@@ -1436,7 +1436,7 @@ impl App {
                 }
             }
             PageToRust::BookmarkCommand { action, path } => {
-                let is_bm_origin = sender_uri.starts_with("lite://bookmarks")
+                let is_bm_origin = crate::ipc::is_lite_page_origin(sender_uri, "bookmarks")
                     && self.tab_manager.active_id == Some(tab_id);
                 if is_bm_origin {
                     match action.as_str() {

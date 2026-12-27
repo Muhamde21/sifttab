@@ -2,6 +2,13 @@
 
 All notable changes to **SiftTab** are documented here.
 
+## [0.4.4] - 2026-12-27
+### Fixed
+- **Windows WebView2 internal page IPC origin check:** accepted `http://lite.<page>` and `https://lite.<page>` alongside `lite://<page>` with strict delimiter checks (`src/ipc.rs`, `src/app.rs`), fixing `Settings`, `Downloads`, `Workspaces`, `Bookmarks`, and `Extensions` actions on Windows while rejecting spoofed origins.
+- **Preserved query parameters in saved links:** stopped running `sanitize_history_url()` on Reading List and Workspaces URLs (`src/storage.rs`) so `?code=`, `?key=`, and similar parameters remain intact when reopened (redaction remains active for history/logs).
+- **Crash-safe atomic session writes:** stopped deleting `session.json` before replacing it (`src/session.rs`); writes and `sync_all()`s a temp file, then atomically replaces via `MoveFileExW` (`MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH`) on Windows and `fs::rename` elsewhere.
+- **Address bar normalization & local HTTPS upgrades:** matched URL schemes case-insensitively (`HTTPS://` → `https://`), routed `localhost`, `localhost:<port>`, `[::1]`, and bare `host:<port>` to `http://` instead of web search (`src/ipc.rs`), and skipped forced HTTPS upgrades for `localhost`, `[::1]`, `.local`, and private LAN/router IP ranges (`src/storage.rs`).
+
 ## [0.4.3] - 2026-12-27
 ### Added
 - **Downloads Dropdown Popup:** auto-opens right under the Downloads button when a download starts or is blocked, showing live progress, speed (`MB/s`), `Open file` / `Folder` actions, strikethrough status for blocked/removed files, folder shortcut, and `All` (`lite://downloads`) link.

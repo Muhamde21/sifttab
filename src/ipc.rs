@@ -193,22 +193,39 @@ pub fn normalize_address_input_with_engine(raw: &str, engine: &str) -> String {
     if trimmed.is_empty() {
         return String::from("lite://newtab");
     }
-    if let Some(rest) = trimmed.strip_prefix("sift://") {
-        return format!("lite://{rest}");
+    let lower = trimmed.to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix("sift://") {
+        let orig_rest = &trimmed["sift://".len()..];
+        let _ = rest;
+        return format!("lite://{orig_rest}");
     }
-    if trimmed.starts_with("http://")
-        || trimmed.starts_with("https://")
-        || trimmed.starts_with("about:")
-        || trimmed.starts_with("lite://")
-    {
-        return trimmed.to_string();
+    for scheme in ["http://", "https://", "about:", "lite://"] {
+        if lower.starts_with(scheme) {
+            let orig_rest = &trimmed[scheme.len()..];
+            return format!("{scheme}{orig_rest}");
+        }
     }
-    if trimmed.to_ascii_lowercase().starts_with("javascript:")
-        || trimmed.to_ascii_lowercase().starts_with("file:")
-        || trimmed.to_ascii_lowercase().starts_with("vbscript:")
-        || trimmed.to_ascii_lowercase().starts_with("data:")
+    if lower.starts_with("javascript:")
+        || lower.starts_with("file:")
+        || lower.starts_with("vbscript:")
+        || lower.starts_with("data:")
     {
         return String::from("lite://newtab");
+    }
+    // Support localhost, localhost:port, IPv6 loopback, and bare host:port without turning them into searches.
+    let first_seg = trimmed.split('/').next().unwrap_or(trimmed);
+    let first_lower = first_seg.to_ascii_lowercase();
+    let is_local_or_hostport = !trimmed.contains(' ')
+        && (first_lower == "localhost"
+            || first_lower.starts_with("localhost:")
+            || first_lower.starts_with("[::1]")
+            || (first_lower.contains(':')
+                && first_lower
+                    .rsplit_once(':')
+                    .map(|(_, p)| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+                    .unwrap_or(false)));
+    if is_local_or_hostport {
+        return format!("http://{trimmed}");
     }
     if !trimmed.contains(' ') && trimmed.contains('.') {
         return format!("https://{trimmed}");
@@ -264,6 +281,32 @@ pub fn normalize_address_input(raw: &str) -> String {
 pub fn is_allowed_external_new_tab(url: &str) -> bool {
     let lower = url.trim().to_ascii_lowercase();
     lower.starts_with("https://") || lower.starts_with("http://")
+}
+
+/// Checks whether `sender_uri` belongs to an internal `lite://<page>` origin.
+/// On Windows WebView2, `wry` maps custom schemes like `lite://settings` to
+/// `http://lite.settings/...` (or `https://lite.settings/...`).
+/// Enforces a boundary delimiter (`/`, `?`, `#`, or end) so spoofed subdomains
+/// like `http://lite.settings.evil.com` are strictly rejected.
+pub fn is_lite_page_origin(sender_uri: &str, page: &str) -> bool {
+    let lower = sender_uri.trim().to_ascii_lowercase();
+    let page_lower = page.to_ascii_lowercase();
+    for prefix in [
+        format!("lite://{page_lower}"),
+        format!("http://lite.{page_lower}"),
+        format!("https://lite.{page_lower}"),
+    ] {
+        if let Some(rest) = lower.strip_prefix(&prefix) {
+            if rest.is_empty()
+                || rest.starts_with('/')
+                || rest.starts_with('?')
+                || rest.starts_with('#')
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Validates top-level navigation targets inside WebView2.
@@ -403,5 +446,23 @@ mod tests {
             validate_import_path("", "html", 1024).unwrap_err(),
             "empty_path"
         );
+    }
+
+    #[test]
+    fn lite_page_origin_accepts_wry_windows_and_blocks_spoofs() {
+        assert!(is_lite_page_origin("lite://settings", "settings"));
+        assert!(is_lite_page_origin("http://lite.settings/", "settings"));
+        assert!(is_lite_page_origin("https://lite.downloads/?a=1", "downloads"));
+        assert!(is_lite_page_origin("http://lite.workspaces", "workspaces"));
+        assert!(!is_lite_page_origin("http://lite.settings.evil.com/", "settings"));
+        assert!(!is_lite_page_origin("https://example.com/lite://settings", "settings"));
+    }
+
+    #[test]
+    fn localhost_and_uppercase_schemes_work() {
+        assert_eq!(normalize_address_input("localhost:3000"), "http://localhost:3000");
+        assert_eq!(normalize_address_input("localhost"), "http://localhost");
+        assert_eq!(normalize_address_input("HTTPS://Site.COM/Path"), "https://Site.COM/Path");
+        assert_eq!(normalize_address_input("HTTP://192.168.1.1"), "http://192.168.1.1");
     }
 }
