@@ -1,7 +1,10 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
+
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub const SESSION_VERSION: u32 = 1;
 
@@ -26,20 +29,9 @@ pub struct SavedSession {
     pub closed_urls: Vec<String>,
 }
 
-/// Atomically writes `session` to `path` via a temporary `.tmp` file + atomic replace.
-/// Never deletes the existing session file before the replacement is committed.
-pub fn save_atomic(path: &Path, session: &SavedSession) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    let tmp_path = path.with_extension("json.tmp");
-    let json = serde_json::to_string_pretty(session).map_err(|e| e.to_string())?;
-    {
-        let mut f = fs::File::create(&tmp_path).map_err(|e| e.to_string())?;
-        std::io::Write::write_all(&mut f, json.as_bytes()).map_err(|e| e.to_string())?;
-        let _ = f.sync_all();
-    }
-
+/// Atomically replaces `dst` with `src` using `MoveFileExW` on Windows (`REPLACE_EXISTING | WRITE_THROUGH`)
+/// and `fs::rename` on Unix.
+pub fn replace_file_atomic(src: &Path, dst: &Path) -> Result<(), String> {
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt;
@@ -47,20 +39,20 @@ pub fn save_atomic(path: &Path, session: &SavedSession) -> Result<(), String> {
         use windows::Win32::Storage::FileSystem::{
             MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
         };
-        let src: Vec<u16> = tmp_path
+        let src_w: Vec<u16> = src
             .as_os_str()
             .encode_wide()
             .chain(std::iter::once(0))
             .collect();
-        let dst: Vec<u16> = path
+        let dst_w: Vec<u16> = dst
             .as_os_str()
             .encode_wide()
             .chain(std::iter::once(0))
             .collect();
         unsafe {
             MoveFileExW(
-                PCWSTR(src.as_ptr()),
-                PCWSTR(dst.as_ptr()),
+                PCWSTR(src_w.as_ptr()),
+                PCWSTR(dst_w.as_ptr()),
                 MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
             )
             .map_err(|e| e.to_string())?;
@@ -68,9 +60,44 @@ pub fn save_atomic(path: &Path, session: &SavedSession) -> Result<(), String> {
     }
     #[cfg(not(windows))]
     {
-        fs::rename(&tmp_path, path).map_err(|e| e.to_string())?;
+        fs::rename(src, dst).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+/// Atomically writes raw `bytes` to `path` via a unique temporary file + `sync_all` + atomic replace.
+pub fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let mut tmp_os = path.as_os_str().to_os_string();
+    tmp_os.push(format!(".{}.{}.tmp", std::process::id(), seq));
+    let tmp_path = PathBuf::from(tmp_os);
+
+    let write_res = (|| -> Result<(), String> {
+        let mut f = fs::File::create(&tmp_path).map_err(|e| e.to_string())?;
+        std::io::Write::write_all(&mut f, bytes).map_err(|e| e.to_string())?;
+        f.sync_all().map_err(|e| e.to_string())?;
+        Ok(())
+    })();
+    if let Err(e) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(e);
+    }
+
+    if let Err(e) = replace_file_atomic(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// Atomically writes `session` to `path` via a unique temporary file + atomic replace.
+/// Never deletes the existing session file before the replacement is committed.
+pub fn save_atomic(path: &Path, session: &SavedSession) -> Result<(), String> {
+    let json = serde_json::to_string_pretty(session).map_err(|e| e.to_string())?;
+    write_bytes_atomic(path, json.as_bytes())
 }
 
 /// Loads `SavedSession` from `path`.
@@ -109,12 +136,14 @@ pub fn load_or_recover(path: &Path) -> Option<SavedSession> {
     }
 }
 
-fn backup_corrupt(path: &Path) {
-    let bak = path.with_extension("json.bak");
-    if bak.exists() {
-        let _ = fs::remove_file(&bak);
+/// Atomically moves a corrupt file aside to `<path>.bak` (e.g. `session.json.bak`) without pre-deleting.
+pub fn backup_corrupt(path: &Path) {
+    let mut bak_os = path.as_os_str().to_os_string();
+    bak_os.push(".bak");
+    let bak = PathBuf::from(bak_os);
+    if let Err(err) = replace_file_atomic(path, &bak) {
+        log::warn!("Failed to back up corrupt file {}: {err}", path.display());
     }
-    let _ = fs::rename(path, &bak);
 }
 
 #[cfg(test)]

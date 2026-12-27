@@ -92,7 +92,7 @@ html, body {
 }
 
 .tab.drag-over {
-  box-shadow: inset 2px 0 0 var(--accent);
+  border-inline-start: 2px solid var(--accent);
 }
 
 .tab-state-dot {
@@ -183,6 +183,8 @@ html, body {
   gap: var(--sp-2);
   background: var(--surface);
   border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
 .nav-group {
@@ -292,7 +294,7 @@ html, body {
 .pill-badge.heavy {
   background: var(--warn);
   border-color: var(--warn);
-  color: var(--surface);
+  color: #181b20;
   font-weight: 600;
   cursor: default;
 }
@@ -308,6 +310,13 @@ html, body {
   z-index: 99;
   max-height: 200px;
   overflow-y: auto;
+}
+
+@media (max-width: 720px) {
+  .suggestions {
+    inset-inline-start: 8px;
+    inset-inline-end: 8px;
+  }
 }
 
 :root[dir="rtl"] .nav-group svg {

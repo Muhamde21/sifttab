@@ -26,7 +26,8 @@
     if (!n || n <= 0) return "0 B";
     if (n < 1024) return n + " B";
     if (n < 1048576) return (n / 1024).toFixed(1) + " KB";
-    return (n / 1048576).toFixed(1) + " MB";
+    if (n < 1073741824) return (n / 1048576).toFixed(1) + " MB";
+    return (n / 1073741824).toFixed(2) + " GB";
   }
 
   function renderDownloadsPopup(items) {
@@ -112,7 +113,8 @@
 
   function closeDownloadsPopup() {
     if (dlPollTimer) { clearTimeout(dlPollTimer); dlPollTimer = null; }
-    if (dlPopup) dlPopup.hidden = true;
+    if (!dlPopup || dlPopup.hidden) return;
+    dlPopup.hidden = true;
     syncChromeHeightOuter();
   }
   if (dlpClose) dlpClose.addEventListener("click", closeDownloadsPopup);
@@ -157,10 +159,25 @@
   let lastLiveRamEstMb = 0;
 
   function hideCtxMenu() {
-    if (ctxMenu) ctxMenu.hidden = true;
+    if (!ctxMenu || ctxMenu.hidden) return;
+    ctxMenu.hidden = true;
+    syncChromeHeightOuter();
   }
-  document.addEventListener("click", hideCtxMenu);
-  window.addEventListener("blur", hideCtxMenu);
+  document.addEventListener("click", (e) => {
+    hideCtxMenu();
+    if (
+      dlPopup &&
+      !dlPopup.hidden &&
+      !dlPopup.contains(e.target) &&
+      (!downloadsBtn || !downloadsBtn.contains(e.target))
+    ) {
+      closeDownloadsPopup();
+    }
+  });
+  window.addEventListener("blur", () => {
+    hideCtxMenu();
+    closeDownloadsPopup();
+  });
   window.addEventListener("keydown", (e) => { if (e.key === "Escape") { hideCtxMenu(); closeDownloadsPopup(); } });
 
   function openTabContextMenu(x, y, tab) {
@@ -197,9 +214,10 @@
       });
       addBtn("Sleep Group: " + tab.group, () => send({ type: "sleep_group", group: tab.group }));
     }
-    ctxMenu.style.left = Math.min(x, window.innerWidth - 180) + "px";
+    ctxMenu.style.left = Math.min(x, Math.max(4, window.innerWidth - 180)) + "px";
     ctxMenu.style.top = Math.min(y, 120) + "px";
     ctxMenu.hidden = false;
+    syncChromeHeightOuter();
   }
 
   function send(msg) {
@@ -585,7 +603,7 @@
         syncChromeHeightOuter();
       }
     } else if (msg.type === "update_available") {
-      latestUpdate = { version: msg.version, url: msg.url };
+      latestUpdate = { version: msg.version, url: msg.url, openOnly: false };
       updateText.textContent = "New version " + msg.version + " available";
       updateOpen.disabled = false;
       updateOpen.textContent = "Update";
@@ -595,24 +613,34 @@
       updateText.textContent = msg.message || "";
       updateOpen.disabled = false;
       updateOpen.textContent = msg.failed ? "Open Releases" : "Update";
-      if (msg.failed && latestUpdate) latestUpdate.openOnly = true;
+      if (latestUpdate) latestUpdate.openOnly = !!msg.failed;
       updatePill.hidden = false;
       syncChromeHeightOuter();
     }
   };
 
   function syncChromeHeightOuter() {
-    let extra = 0;
-    if (permBar && !permBar.hidden) extra += 32;
-    if (dlToast && !dlToast.hidden) extra += 42;
-    if (quickSwitcher && !quickSwitcher.hidden) extra += 38;
-    if (updatePill && !updatePill.hidden) extra += 32;
-    if (bookmarksBar && !bookmarksBar.hidden) extra += 28;
-    if (dlPopup && !dlPopup.hidden) extra = Math.max(extra, Math.min(350, (dlPopup.offsetHeight || 220) + 14));
-    if (suggestionsEl && !suggestionsEl.hidden) {
-      extra = Math.max(extra, suggestionsEl.offsetHeight || 0);
+    let barsHeight = 0;
+    if (permBar && !permBar.hidden) barsHeight += 32;
+    if (dlToast && !dlToast.hidden) barsHeight += 42;
+    if (quickSwitcher && !quickSwitcher.hidden) barsHeight += 38;
+    if (updatePill && !updatePill.hidden) barsHeight += 32;
+    if (bookmarksBar && !bookmarksBar.hidden) barsHeight += 28;
+    if (dlPopup) dlPopup.style.top = (82 + barsHeight) + "px";
+    if (suggestionsEl) suggestionsEl.style.top = (78 + barsHeight) + "px";
+    let overlayH = 0;
+    if (dlPopup && !dlPopup.hidden) {
+      overlayH = Math.max(overlayH, Math.min(350, (dlPopup.offsetHeight || 220) + 14));
     }
-    send({ type: "set_chrome_extra_height", extra_h: extra });
+    if (suggestionsEl && !suggestionsEl.hidden) {
+      overlayH = Math.max(overlayH, suggestionsEl.offsetHeight || 0);
+    }
+    if (ctxMenu && !ctxMenu.hidden) {
+      const ctxTop = parseInt(ctxMenu.style.top, 10) || 0;
+      const ctxBottom = ctxTop + (ctxMenu.offsetHeight || 200) + 8;
+      overlayH = Math.max(overlayH, Math.max(0, ctxBottom - (82 + barsHeight)));
+    }
+    send({ type: "set_chrome_extra_height", extra_h: barsHeight + overlayH });
   }
 
   if (updateOpen) updateOpen.addEventListener("click", () => {
@@ -675,6 +703,12 @@
   });
   settingsBtn.addEventListener("click", () => send({ type: "new_tab", url: "lite://settings" }));
   addressInput.addEventListener("input", () => send({ type: "address_query", query: addressInput.value }));
+  addressInput.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && suggestionsEl && !suggestionsEl.hidden) {
+      suggestionsEl.hidden = true;
+      syncChromeHeightOuter();
+    }
+  });
   addressInput.addEventListener("blur", () => {
     clearTimeout(blurTimer);
     blurTimer = setTimeout(() => {
@@ -748,26 +782,34 @@
     } else if (e.ctrlKey && e.shiftKey && e.key === "Tab") {
       e.preventDefault();
       send({ type: "prev_tab" });
-    } else if (e.ctrlKey && e.key.toLowerCase() === "l") {
+    } else if (e.ctrlKey && e.shiftKey && !e.altKey && e.key.toLowerCase() === "n") {
+      e.preventDefault();
+      send({ type: "new_private_tab", url: null });
+    } else if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "l") {
       e.preventDefault();
       addressInput.focus();
       addressInput.select();
-    } else if (e.ctrlKey && e.key.toLowerCase() === "d") {
+    } else if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "d") {
       e.preventDefault();
       send({ type: "toggle_bookmark" });
-    } else if (e.ctrlKey && e.key.toLowerCase() === "j") {
+    } else if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "j") {
       e.preventDefault();
       send({ type: "open_downloads" });
-    } else if (e.ctrlKey && e.key.toLowerCase() === "k") {
+    } else if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
       e.preventDefault();
       quickSwitcher.hidden = !quickSwitcher.hidden;
       syncChromeHeightOuter();
       if (!quickSwitcher.hidden) { qsInput.value = ""; qsInput.focus(); }
-    } else if (e.ctrlKey && e.key.toLowerCase() === "f") {
+    } else if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
       e.preventDefault();
-      findBar.hidden = false;
-      findInput.focus();
-      findInput.select();
+      findBar.hidden = !findBar.hidden;
+      if (!findBar.hidden) {
+        findInput.focus();
+        findInput.select();
+      }
+    } else if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "r") {
+      e.preventDefault();
+      send({ type: "reload" });
     } else if (e.ctrlKey && (e.key === "=" || e.key === "+")) {
       e.preventDefault();
       send({ type: "zoom", delta: 0.1, reset: false });

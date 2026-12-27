@@ -28,7 +28,8 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_PERMISSION_STATE_ALLOW, COREWEBVIEW2_PERMISSION_STATE_DENY,
     COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BALANCED, COREWEBVIEW2_WEB_RESOURCE_CONTEXT,
     COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
-    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT,
     COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET,
     COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST,
 };
@@ -218,7 +219,12 @@ pub fn attach_adblock_filter(
         };
 
         let ram_saver_block = RAM_SAVER_ENABLED.load(Ordering::Relaxed)
-            && matches!(ctx.0, 2 | 3 | 6); // MEDIA/IMAGE/FONT heavy resources
+            && matches!(
+                ctx,
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA
+                    | COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE
+                    | COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT
+            );
 
         if ram_saver_block || adblocker.should_block(&url, &source_url, req_type) {
             if let Ok(wv2) = core.cast::<ICoreWebView2_2>() {
@@ -266,9 +272,12 @@ pub fn set_window_background(window: &tao::window::Window, dark: bool) {
     unsafe {
         let brush: HBRUSH = CreateSolidBrush(colorref);
         if !brush.is_invalid() {
+            windows::Win32::Foundation::SetLastError(windows::Win32::Foundation::WIN32_ERROR(0));
             let prev = SetClassLongPtrW(hwnd, GCLP_HBRBACKGROUND, brush.0 as isize);
             if prev != 0 {
                 let _ = DeleteObject(HGDIOBJ(prev as *mut core::ffi::c_void));
+            } else if windows::Win32::Foundation::GetLastError().0 != 0 {
+                let _ = DeleteObject(HGDIOBJ(brush.0));
             }
             let _ = InvalidateRect(Some(hwnd), None, true);
         }
@@ -494,19 +503,23 @@ pub fn attach_download_interceptor(view: &WebView, tab_id: u32, proxy: EventLoop
                 Ok(())
             }));
 
-            if unsafe { cookie_mgr.GetCookies(&url_h, &cookie_handler) }.is_err() {
-                let _ = proxy.send_event(UserEvent::DownloadRequested {
-                    tab_id,
-                    deferral_id,
-                    url,
-                    suggested_name,
-                    mime_type,
-                    referrer,
-                    cookies: None,
-                });
+            if unsafe { cookie_mgr.GetCookies(&url_h, &cookie_handler) }.is_err()
+                && proxy
+                    .send_event(UserEvent::DownloadRequested {
+                        tab_id,
+                        deferral_id,
+                        url,
+                        suggested_name,
+                        mime_type,
+                        referrer,
+                        cookies: None,
+                    })
+                    .is_err()
+            {
+                complete_download_deferral(deferral_id, false);
             }
-        } else {
-            let _ = proxy.send_event(UserEvent::DownloadRequested {
+        } else if proxy
+            .send_event(UserEvent::DownloadRequested {
                 tab_id,
                 deferral_id,
                 url,
@@ -514,7 +527,10 @@ pub fn attach_download_interceptor(view: &WebView, tab_id: u32, proxy: EventLoop
                 mime_type,
                 referrer,
                 cookies: None,
-            });
+            })
+            .is_err()
+        {
+            complete_download_deferral(deferral_id, false);
         }
 
         Ok(())
@@ -670,12 +686,17 @@ pub fn attach_permission_handler(
                 },
             );
         });
-        let _ = proxy.send_event(UserEvent::PermissionRequested {
-            id: perm_id,
-            tab_id,
-            origin,
-            kind: kind_label,
-        });
+        if proxy
+            .send_event(UserEvent::PermissionRequested {
+                id: perm_id,
+                tab_id,
+                origin,
+                kind: kind_label,
+            })
+            .is_err()
+        {
+            complete_permission_deferral(perm_id, false);
+        }
         Ok(())
     }));
     let mut token = 0i64;

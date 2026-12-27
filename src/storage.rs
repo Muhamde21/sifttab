@@ -27,10 +27,7 @@ pub struct ReadingListItem {
 }
 
 pub fn load_reading_list(path: &Path) -> Vec<ReadingListItem> {
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    load_json_or_recover(path)
 }
 
 pub fn add_or_remove_reading_list(
@@ -112,45 +109,61 @@ pub fn strip_tracking_params(url: &str) -> String {
 }
 
 /// Upgrades plain `http://` URLs to `https://` when HTTPS-Only mode is enabled
-/// (skips localhost, loopback, `.local`, and RFC1918 private LAN/router addresses).
+/// (skips localhost, loopback, `.local`, and private/link-local/CGNAT IPv4/IPv6 LAN addresses).
 pub fn upgrade_to_https(url: &str) -> String {
     let trimmed = url.trim();
-    if let Some(rest) = trimmed.strip_prefix("http://") {
-        let authority = rest.split('/').next().unwrap_or(rest).to_ascii_lowercase();
-        let host = if authority.starts_with('[') {
-            authority.split(']').next().unwrap_or(&authority).to_string() + "]"
-        } else {
-            authority.split(':').next().unwrap_or(&authority).to_string()
-        };
-        let is_private_rfc1918 = if let Ok(ip) = host.parse::<std::net::Ipv4Addr>() {
-            let o = ip.octets();
-            o[0] == 127
-                || o[0] == 10
-                || (o[0] == 192 && o[1] == 168)
-                || (o[0] == 172 && (16..=31).contains(&o[1]))
-        } else {
-            false
-        };
-        let is_local = host == "localhost"
-            || host == "[::1]"
-            || host.ends_with(".local")
-            || is_private_rfc1918;
-        if !is_local {
-            return format!("https://{rest}");
-        }
+    let Some(prefix) = trimmed.get(..7) else {
+        return trimmed.to_string();
+    };
+    if !prefix.eq_ignore_ascii_case("http://") {
+        return trimmed.to_string();
+    }
+    let rest = &trimmed[7..];
+    let authority = rest
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or(rest)
+        .to_ascii_lowercase();
+    let host_port = authority.rsplit('@').next().unwrap_or(&authority);
+    let host = if let Some(after_open) = host_port.strip_prefix('[') {
+        after_open.split(']').next().unwrap_or(after_open)
+    } else {
+        host_port.split(':').next().unwrap_or(host_port)
+    };
+    let host_trimmed = host.trim_end_matches('.');
+
+    let is_local_ip = if let Ok(ip) = host_trimmed.parse::<std::net::Ipv4Addr>() {
+        let o = ip.octets();
+        o[0] == 0
+            || o[0] == 127
+            || o[0] == 10
+            || (o[0] == 192 && o[1] == 168)
+            || (o[0] == 172 && (16..=31).contains(&o[1]))
+            || (o[0] == 169 && o[1] == 254)
+            || (o[0] == 100 && (64..=127).contains(&o[1]))
+    } else if let Ok(ip) = host_trimmed.parse::<std::net::Ipv6Addr>() {
+        let segs = ip.segments();
+        ip.is_loopback()
+            || ip.is_unspecified()
+            || (segs[0] & 0xfe00) == 0xfc00 // fc00::/7 ULA
+            || (segs[0] & 0xffc0) == 0xfe80 // fe80::/10 link-local
+    } else {
+        false
+    };
+    let is_local = host_trimmed == "localhost" || host_trimmed.ends_with(".local") || is_local_ip;
+    if !is_local {
+        return format!("https://{rest}");
     }
     trimmed.to_string()
 }
 
 pub fn load_history(path: &Path) -> Vec<HistoryEntry> {
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    load_json_or_recover(path)
 }
 
 pub fn record_history(path: &Path, entries: &mut Vec<HistoryEntry>, url: &str, title: &str) {
-    if url.starts_with("lite://") || url.starts_with("about:") || url.starts_with("data:") {
+    let lower = url.to_ascii_lowercase();
+    if !lower.starts_with("http://") && !lower.starts_with("https://") {
         return;
     }
     let clean_url = sanitize_history_url(url);
@@ -228,10 +241,7 @@ pub fn sanitize_history_url(url: &str) -> String {
 }
 
 pub fn load_bookmarks(path: &Path) -> Vec<Bookmark> {
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    load_json_or_recover(path)
 }
 
 pub fn toggle_bookmark(path: &Path, bookmarks: &mut Vec<Bookmark>, url: &str, title: &str) -> bool {
@@ -345,10 +355,7 @@ pub struct Workspace {
 }
 
 pub fn load_workspaces(path: &Path) -> Vec<Workspace> {
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    load_json_or_recover(path)
 }
 
 pub fn save_workspace(path: &Path, name: &str, urls: Vec<String>) -> bool {
@@ -406,12 +413,36 @@ pub fn delete_workspace(path: &Path, name: &str) -> bool {
     }
 }
 
-fn save_json<T: Serialize>(path: &Path, data: &T) {
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
+fn load_json_or_recover<T: for<'de> Deserialize<'de>>(path: &Path) -> Vec<T> {
+    if !path.exists() {
+        return Vec::new();
     }
-    if let Ok(json) = serde_json::to_string(data) {
-        let _ = fs::write(path, json);
+    let raw = match fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(err) => {
+            log::warn!("Failed to read {}: {err}; backing up to .bak", path.display());
+            crate::session::backup_corrupt(path);
+            return Vec::new();
+        }
+    };
+    match serde_json::from_str::<Vec<T>>(&raw) {
+        Ok(items) => items,
+        Err(err) => {
+            log::warn!("Corrupt JSON in {} ({err}); backing up to .bak", path.display());
+            crate::session::backup_corrupt(path);
+            Vec::new()
+        }
+    }
+}
+
+fn save_json<T: Serialize>(path: &Path, data: &T) {
+    match serde_json::to_vec(data) {
+        Ok(bytes) => {
+            if let Err(err) = crate::session::write_bytes_atomic(path, &bytes) {
+                log::warn!("Failed to save {}: {err}", path.display());
+            }
+        }
+        Err(err) => log::warn!("Failed to serialize {}: {err}", path.display()),
     }
 }
 
@@ -485,11 +516,20 @@ mod tests {
         assert!(save_workspace(&ws_path, "Keep", vec![keep_url.into()]));
         assert_eq!(load_workspaces(&ws_path)[0].urls[0], keep_url);
 
-        // Private LAN / router addresses must not be forced to https://
+        // Private LAN / router / loopback / link-local / CGNAT / IPv6 addresses must not be forced to https://
         assert_eq!(upgrade_to_https("http://192.168.1.1"), "http://192.168.1.1");
         assert_eq!(upgrade_to_https("http://10.0.0.1:8080/ui"), "http://10.0.0.1:8080/ui");
+        assert_eq!(upgrade_to_https("http://user@192.168.1.1/ui"), "http://user@192.168.1.1/ui");
+        assert_eq!(upgrade_to_https("http://localhost?a=1"), "http://localhost?a=1");
+        assert_eq!(upgrade_to_https("http://0.0.0.0:3000"), "http://0.0.0.0:3000");
+        assert_eq!(upgrade_to_https("http://169.254.1.1"), "http://169.254.1.1");
+        assert_eq!(upgrade_to_https("http://100.64.0.1"), "http://100.64.0.1");
+        assert_eq!(upgrade_to_https("http://[fe80::1]/status"), "http://[fe80::1]/status");
+        assert_eq!(upgrade_to_https("http://[fc00::1]/"), "http://[fc00::1]/");
+        assert_eq!(upgrade_to_https("http://[::1]:8080/"), "http://[::1]:8080/");
         assert_eq!(upgrade_to_https("http://router.local"), "http://router.local");
         assert_eq!(upgrade_to_https("http://example.com"), "https://example.com");
+        assert_eq!(upgrade_to_https("HTTP://example.com/a"), "https://example.com/a");
 
         let _ = fs::remove_dir_all(&dir);
     }

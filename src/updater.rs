@@ -34,10 +34,16 @@ struct ReleasePayload {
     assets: Vec<ReleaseAsset>,
 }
 
+fn path_with_suffix(path: &std::path::Path, suffix: &str) -> PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(suffix);
+    PathBuf::from(os)
+}
+
 /// Removes any `<exe>.old` left behind after a Windows in-place self-update.
 pub fn cleanup_old_binary() {
     if let Ok(cur) = std::env::current_exe() {
-        let old = PathBuf::from(format!("{}.old", cur.display()));
+        let old = path_with_suffix(&cur, ".old");
         if old.exists() {
             let _ = fs::remove_file(old);
         }
@@ -66,9 +72,14 @@ pub fn is_newer_version(current: &str, latest: &str) -> bool {
 /// Extracts the expected hex SHA-256 checksum for `asset_name` from a `SHA256SUMS.txt` file.
 pub fn extract_sha256_for_asset(sums_text: &str, asset_name: &str) -> Option<String> {
     for line in sums_text.lines() {
-        let mut parts = line.split_whitespace();
-        let hash = parts.next()?;
-        let name = parts.next()?;
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let mut parts = trimmed.split_whitespace();
+        let (Some(hash), Some(name)) = (parts.next(), parts.next()) else {
+            continue;
+        };
         let clean_name = name.trim_start_matches('*');
         if clean_name == asset_name && hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit())
         {
@@ -176,6 +187,12 @@ pub fn spawn_self_update(
 
             let payload: ReleasePayload = serde_json::from_str(&body)
                 .map_err(|e| format!("Invalid release JSON: {e}"))?;
+            if payload.draft || payload.prerelease {
+                return Err(String::from("Latest release is a draft or prerelease; update aborted"));
+            }
+            if !is_newer_version(current_version, &payload.tag_name) {
+                return Err(String::from("Already running the latest version"));
+            }
             let asset_name = platform_asset_name();
             let bin_asset = payload
                 .assets
@@ -188,10 +205,11 @@ pub fn spawn_self_update(
                 .find(|a| a.name == "SHA256SUMS.txt")
                 .ok_or_else(|| String::from("Release missing SHA256SUMS.txt"))?;
 
-            if !bin_asset.browser_download_url.starts_with("https://github.com/")
-                || !sums_asset.browser_download_url.starts_with("https://github.com/")
+            let allowed_prefix = format!("https://github.com/{repo}/releases/download/");
+            if !bin_asset.browser_download_url.starts_with(&allowed_prefix)
+                || !sums_asset.browser_download_url.starts_with(&allowed_prefix)
             {
-                return Err(String::from("Refusing non-GitHub update URL"));
+                return Err(String::from("Refusing unexpected update download URL"));
             }
 
             let sums_text = client
@@ -210,7 +228,7 @@ pub fn spawn_self_update(
 
             let cur_exe = std::env::current_exe()
                 .map_err(|e| format!("Cannot locate current executable: {e}"))?;
-            let new_exe = PathBuf::from(format!("{}.new", cur_exe.display()));
+            let new_exe = path_with_suffix(&cur_exe, ".new");
             let _ = fs::remove_file(&new_exe);
 
             let mut resp = client
@@ -254,7 +272,7 @@ pub fn spawn_self_update(
 
             #[cfg(windows)]
             {
-                let old_exe = PathBuf::from(format!("{}.old", cur_exe.display()));
+                let old_exe = path_with_suffix(&cur_exe, ".old");
                 let _ = fs::remove_file(&old_exe);
                 fs::rename(&cur_exe, &old_exe)
                     .map_err(|e| format!("Cannot stage old binary: {e}"))?;
@@ -289,7 +307,9 @@ mod tests {
 
     #[test]
     fn extracts_sha256_for_matching_asset() {
-        let sample = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  sifttab.exe\n\
+        let sample = "\n# checksums header\n\
+                      malformed_line\n\
+                      aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  sifttab.exe\n\
                       bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  sifttab-linux-x86_64\n";
         assert_eq!(
             extract_sha256_for_asset(sample, "sifttab.exe").as_deref(),

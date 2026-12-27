@@ -76,45 +76,95 @@ impl Default for Settings {
 
 impl Settings {
     pub fn save(&self, path: &Path) {
-        if let Some(parent) = path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        if let Ok(json) = serde_json::to_string_pretty(self) {
-            let _ = fs::write(path, json);
+        match serde_json::to_vec_pretty(self) {
+            Ok(bytes) => {
+                if let Err(err) = crate::session::write_bytes_atomic(path, &bytes) {
+                    log::warn!("Failed to save settings at {}: {err}", path.display());
+                }
+            }
+            Err(err) => log::warn!("Failed to serialize settings: {err}"),
         }
     }
 
     pub fn load_or_create(path: &Path) -> Self {
-        if let Ok(raw) = fs::read_to_string(path) {
-            if let Ok(parsed) = serde_json::from_str::<Settings>(&raw) {
-                return parsed;
+        if path.exists() {
+            match fs::read_to_string(path) {
+                Ok(raw) => match serde_json::from_str::<Settings>(&raw) {
+                    Ok(parsed) => return parsed,
+                    Err(err) => {
+                        log::warn!(
+                            "Invalid settings.json at {} ({err}); backing up to .bak and using defaults",
+                            path.display()
+                        );
+                        crate::session::backup_corrupt(path);
+                    }
+                },
+                Err(err) => {
+                    log::warn!(
+                        "Failed to read settings.json at {} ({err}); backing up to .bak and using defaults",
+                        path.display()
+                    );
+                    crate::session::backup_corrupt(path);
+                }
             }
-            log::warn!(
-                "Invalid settings.json at {}; using defaults",
-                path.display()
-            );
         }
         let defaults = Self::default();
-        if let Some(parent) = path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        if let Ok(json) = serde_json::to_string_pretty(&defaults) {
-            let _ = fs::write(path, json);
-        }
+        defaults.save(path);
         defaults
     }
 
     pub fn is_sleep_whitelisted(&self, url: &str) -> bool {
-        let lower = url.to_ascii_lowercase();
-        self.sleep_whitelist
-            .iter()
-            .any(|d| !d.trim().is_empty() && lower.contains(&d.trim().to_ascii_lowercase()))
+        host_matches_any(&self.sleep_whitelist, url)
     }
 
     pub fn is_sleep_blacklisted(&self, url: &str) -> bool {
-        let lower = url.to_ascii_lowercase();
-        self.sleep_blacklist
-            .iter()
-            .any(|d| !d.trim().is_empty() && lower.contains(&d.trim().to_ascii_lowercase()))
+        host_matches_any(&self.sleep_blacklist, url)
+    }
+}
+
+fn host_matches_any(patterns: &[String], url: &str) -> bool {
+    let Some(host) = extract_url_host(url) else {
+        return false;
+    };
+    patterns.iter().any(|raw| {
+        let pat = raw.trim().trim_start_matches('.').to_ascii_lowercase();
+        !pat.is_empty() && (host == pat || host.ends_with(&format!(".{pat}")))
+    })
+}
+
+fn extract_url_host(url: &str) -> Option<String> {
+    let lower = url.trim().to_ascii_lowercase();
+    let rest = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"))?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    let host = if let Some(after_open) = host_port.strip_prefix('[') {
+        after_open.split(']').next().unwrap_or(after_open)
+    } else {
+        host_port.split(':').next().unwrap_or(host_port)
+    };
+    let clean = host.trim_end_matches('.');
+    if clean.is_empty() {
+        None
+    } else {
+        Some(clean.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sleep_list_matches_host_boundaries_not_substrings() {
+        let s = Settings {
+            sleep_whitelist: vec![String::from("mail.com")],
+            ..Settings::default()
+        };
+        assert!(s.is_sleep_whitelisted("https://mail.com/inbox"));
+        assert!(s.is_sleep_whitelisted("https://web.mail.com/inbox"));
+        assert!(!s.is_sleep_whitelisted("https://evil.example/?ref=mail.com"));
+        assert!(!s.is_sleep_whitelisted("https://gmail.com.attacker.test/"));
     }
 }

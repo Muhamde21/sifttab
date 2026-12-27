@@ -374,6 +374,26 @@ pub async fn run_download_job(
     connections: usize,
     on_finished_cb: impl FnOnce() + Send,
 ) {
+    if controls.cancelled.load(Ordering::Relaxed) {
+        let mut st = shared.lock().unwrap_or_else(|e| e.into_inner());
+        st.part.status = DownloadStatus::Failed;
+        st.part.error_message = Some(String::from("Cancelled by user"));
+        st.speed_bps = 0;
+        drop(st);
+        on_finished_cb();
+        return;
+    }
+    if controls.paused.load(Ordering::Relaxed) {
+        let mut st = shared.lock().unwrap_or_else(|e| e.into_inner());
+        st.part.status = DownloadStatus::Paused;
+        st.speed_bps = 0;
+        let part_to_save = st.part.clone();
+        drop(st);
+        let _ = save_part_atomic(&part_file_path(&PathBuf::from(&part_to_save.target_path)), &part_to_save);
+        on_finished_cb();
+        return;
+    }
+
     let (target_path, total_size, resume_existing, url, referrer) = {
         let mut st = shared.lock().unwrap_or_else(|e| e.into_inner());
         st.part.status = DownloadStatus::Downloading;
@@ -411,7 +431,7 @@ pub async fn run_download_job(
             let _ = f.sync_all();
             drop(f);
             write_mark_of_the_web(&target_path, &url, referrer.as_deref());
-            finalize_completion(&shared, &target_path).await;
+            finalize_completion(&shared, &controls, &target_path).await;
         } else {
             mark_failed(&shared, "Failed to create empty target file");
         }
@@ -593,7 +613,7 @@ pub async fn run_download_job(
     if all_done && err_msg.is_none() {
         write_mark_of_the_web(&target_path, &url, referrer.as_deref());
         let _ = std::fs::remove_file(&part_path);
-        finalize_completion(&shared, &target_path).await;
+        finalize_completion(&shared, &controls, &target_path).await;
     } else {
         let part_to_save = {
             let mut st = shared.lock().unwrap_or_else(|e| e.into_inner());
@@ -617,7 +637,11 @@ fn mark_failed(shared: &Arc<Mutex<SharedRunState>>, msg: &str) {
     st.speed_bps = 0;
 }
 
-async fn finalize_completion(shared: &Arc<Mutex<SharedRunState>>, target_path: &Path) {
+async fn finalize_completion(
+    shared: &Arc<Mutex<SharedRunState>>,
+    controls: &Arc<RunControls>,
+    target_path: &Path,
+) {
     let expected = {
         let mut st = shared.lock().unwrap_or_else(|e| e.into_inner());
         st.speed_bps = 0;
@@ -628,11 +652,28 @@ async fn finalize_completion(shared: &Arc<Mutex<SharedRunState>>, target_path: &
         st.part.expected_sha256.clone()
     };
 
+    if controls.cancelled.load(Ordering::Relaxed) {
+        let _ = std::fs::remove_file(target_path);
+        let _ = std::fs::remove_file(part_file_path(target_path));
+        let mut st = shared.lock().unwrap_or_else(|e| e.into_inner());
+        st.part.status = DownloadStatus::Failed;
+        st.part.error_message = Some(String::from("Cancelled by user"));
+        return;
+    }
+
     // Real Windows Defender scan before exposing the downloaded file to the user.
     let tp_scan = target_path.to_path_buf();
     let scan_res =
         tokio::task::spawn_blocking(move || crate::downloader::safety::scan_file_with_defender(&tp_scan))
             .await;
+    if controls.cancelled.load(Ordering::Relaxed) {
+        let _ = std::fs::remove_file(target_path);
+        let _ = std::fs::remove_file(part_file_path(target_path));
+        let mut st = shared.lock().unwrap_or_else(|e| e.into_inner());
+        st.part.status = DownloadStatus::Failed;
+        st.part.error_message = Some(String::from("Cancelled by user"));
+        return;
+    }
     if let Ok(crate::downloader::safety::ScanVerdict::Threat(detail)) = scan_res {
         let _ = std::fs::remove_file(target_path);
         let _ = std::fs::remove_file(part_file_path(target_path));
@@ -945,11 +986,18 @@ async fn download_single_segment(
         if finished_segment {
             let complete_now = {
                 let st = shared.lock().unwrap_or_else(|e| e.into_inner());
+                let expected_total = st.part.total_size;
                 st.part
                     .segments
                     .iter()
                     .find(|s| s.id == seg_id)
-                    .map(|s| s.is_unbounded() || s.current_offset() > s.end)
+                    .map(|s| {
+                        if s.is_unbounded() {
+                            expected_total.is_none_or(|exp| s.downloaded >= exp)
+                        } else {
+                            s.current_offset() > s.end
+                        }
+                    })
                     .unwrap_or(true)
             };
             if complete_now {

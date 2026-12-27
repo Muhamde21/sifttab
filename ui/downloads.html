@@ -221,11 +221,12 @@
     function updateCard(card, item) {
       card.querySelector(".fname").textContent = item.file_name;
       const sb = card.querySelector(".status-badge");
-      sb.textContent = item.status.toUpperCase() + (item.segments_count > 1 ? " (" + item.segments_count + " parts)" : "");
-      sb.className = "badge status-badge" + (item.status === "completed" ? " ok" : item.status === "failed" ? " err" : "");
+      const st = String(item.status || "").toLowerCase();
+      sb.textContent = st.toUpperCase() + (item.segments_count > 1 ? " (" + item.segments_count + " parts)" : "");
+      sb.className = "badge status-badge" + (st === "completed" ? " ok" : st === "failed" || st === "blocked" || st === "cancelled" ? " err" : "");
 
       card.querySelector(".url-line").textContent = item.display_url;
-      const pct = item.total_bytes ? Math.min(100, (item.downloaded_bytes * 100) / item.total_bytes) : (item.status === "completed" ? 100 : 0);
+      const pct = item.total_bytes ? Math.min(100, (item.downloaded_bytes * 100) / item.total_bytes) : (st === "completed" ? 100 : 0);
       card.querySelector(".bar-fill").style.width = pct.toFixed(1) + "%";
 
       const stats = [
@@ -244,20 +245,22 @@
       errEl.hidden = !item.error_message;
       if (item.error_message) errEl.textContent = item.error_message;
 
-      const active = item.status === "downloading" || item.status === "probing" || item.status === "queued";
-      const pausedOrFailed = item.status === "paused" || item.status === "failed";
-      const done = item.status === "completed";
+      const active = st === "downloading" || st === "probing" || st === "queued";
+      const pausedOrFailed = st === "paused" || st === "failed";
+      const done = st === "completed";
+      const terminal = done || st === "cancelled" || st === "blocked";
 
       card.querySelector(".btn-pause").hidden = !active;
       card.querySelector(".btn-resume").hidden = !pausedOrFailed;
-      card.querySelector(".btn-cancel").hidden = done;
+      card.querySelector(".btn-cancel").hidden = terminal;
       card.querySelector(".btn-open").hidden = !done;
 
       const shaBadge = card.querySelector(".sha-badge");
       if (item.sha256_status) {
+        const shaSt = String(item.sha256_status).toLowerCase();
         shaBadge.hidden = false;
         shaBadge.textContent = "SHA-256: " + item.sha256_status;
-        shaBadge.className = "badge sha-badge" + (item.sha256_status === "Verified" ? " ok" : item.sha256_status === "Mismatch" ? " err" : "");
+        shaBadge.className = "badge sha-badge" + (shaSt === "verified" ? " ok" : shaSt === "mismatch" ? " err" : "");
       } else {
         shaBadge.hidden = true;
       }

@@ -515,12 +515,13 @@ impl App {
         let lite_cache = Arc::clone(&self.lite_cache);
 
         #[cfg_attr(not(windows), allow(unused_mut))]
+        let chrome_h = if self.zen_mode {
+            0
+        } else {
+            CHROME_HEIGHT + self.chrome_extra_h
+        };
         let mut builder = WebViewBuilder::with_web_context(&mut self.web_context)
-            .with_bounds(content_rect_h(
-                logical.width,
-                logical.height,
-                CHROME_HEIGHT + self.chrome_extra_h,
-            ))
+            .with_bounds(content_rect_h(logical.width, logical.height, chrome_h))
             .with_incognito(is_private);
         #[cfg(windows)]
         if self.settings.extensions_enabled {
@@ -710,7 +711,7 @@ impl App {
                             }
                         }
                         self.sync_ui();
-                        self.emit_download_toast(
+                        self.emit_status_toast(
                             "started",
                             &host,
                             if added {
@@ -766,7 +767,7 @@ impl App {
                         &active.url,
                         &active.title,
                     );
-                    self.emit_download_toast(
+                    self.emit_status_toast(
                         "started",
                         &active.title,
                         if added {
@@ -873,7 +874,7 @@ impl App {
                         };
                         let out = resolve_downloads_dir().join(&pdf_name);
                         if webview2_ext::print_page_to_pdf(view, &out) {
-                            self.emit_download_toast(
+                            self.emit_status_toast(
                                 "started",
                                 &pdf_name,
                                 "Saving page as PDF to Downloads...",
@@ -934,7 +935,7 @@ impl App {
                     url = storage::strip_tracking_params(&url);
                 }
                 if crate::ipc::is_homograph_spoof(&url) {
-                    self.emit_download_toast(
+                    self.emit_status_toast(
                         "blocked",
                         "Possible Phishing / Homograph URL",
                         "This domain uses mixed-script or punycode characters.",
@@ -1052,13 +1053,15 @@ impl App {
                     if !bounded_title.is_empty() {
                         tab.title = bounded_title.clone();
                     }
-                    if !bounded_url.is_empty() {
+                    let url_trusted = !bounded_url.is_empty()
+                        && is_page_meta_url_trusted(sender_uri, &bounded_url);
+                    if url_trusted {
                         tab.url = bounded_url.clone();
                     }
                     if favicon.is_some() {
                         tab.favicon = favicon;
                     }
-                    if !bounded_url.is_empty() && !tab.is_private {
+                    if url_trusted && !tab.is_private {
                         storage::record_history(
                             &self.history_path,
                             &mut self.history,
@@ -1088,12 +1091,12 @@ impl App {
                 form_json,
             } => {
                 if let Some(tab) = self.tab_manager.get_mut(tab_id) {
-                    tab.scroll_x = sx;
-                    tab.scroll_y = sy;
+                    tab.scroll_x = if sx.is_finite() { sx.max(0.0) } else { 0.0 };
+                    tab.scroll_y = if sy.is_finite() { sy.max(0.0) } else { 0.0 };
                     tab.form_state_json = if has_password || form_json.len() > 16 * 1024 {
                         None
                     } else {
-                        Some(form_json)
+                        sanitize_form_state_json(&form_json)
                     };
                 }
             }
@@ -1198,23 +1201,23 @@ impl App {
                 let is_settings_origin = crate::ipc::is_lite_page_origin(sender_uri, "settings")
                     && self.tab_manager.active_id == Some(tab_id);
                 if is_settings_origin {
-                    self.settings.budget_mb = budget_mb.clamp(200.0, 4096.0);
-                    self.settings.soft_limit_mb = soft_limit_mb.clamp(150.0, 3500.0);
-                    self.settings.hard_limit_mb = hard_limit_mb.clamp(200.0, 4000.0);
-                    self.settings.max_live = max_live.clamp(1, 10);
-                    self.settings.max_suspended = max_suspended.clamp(0, 20);
-                    self.settings.idle_suspend_secs = idle_suspend_secs.clamp(15, 3600);
+                    self.settings.budget_mb = budget_mb;
+                    self.settings.soft_limit_mb = soft_limit_mb;
+                    self.settings.hard_limit_mb = hard_limit_mb;
+                    self.settings.max_live = max_live;
+                    self.settings.max_suspended = max_suspended;
+                    self.settings.idle_suspend_secs = idle_suspend_secs;
                     self.settings.adblock_enabled = adblock_enabled;
                     self.settings.search_engine = search_engine;
                     self.settings.performance_mode = performance_mode;
-                    self.settings.download_connections = download_connections.clamp(1, 8);
-                    self.settings.max_concurrent_downloads = max_concurrent_downloads.clamp(1, 6);
+                    self.settings.download_connections = download_connections;
+                    self.settings.max_concurrent_downloads = max_concurrent_downloads;
                     self.settings.download_speed_limit_kbps = download_speed_limit_kbps;
                     self.settings.ram_saver_mode = ram_saver_mode;
                     self.settings.clear_on_exit = clear_on_exit;
                     self.settings.strip_tracking_params = strip_tracking_params;
                     self.settings.https_only = https_only;
-                    self.settings.auto_cache_cap_mb = auto_cache_cap_mb.clamp(50, 4096);
+                    self.settings.auto_cache_cap_mb = auto_cache_cap_mb;
                     self.settings.update_check_enabled = update_check_enabled;
                     self.settings.sleep_whitelist = sleep_whitelist
                         .split(',')
@@ -1226,12 +1229,9 @@ impl App {
                         .map(|s| s.trim().to_string())
                         .filter(|s| !s.is_empty())
                         .collect();
-                    self.settings.ui_lang = if ui_lang == "ar" {
-                        String::from("ar")
-                    } else {
-                        String::from("en")
-                    };
-                    webview2_ext::set_ram_saver_enabled(ram_saver_mode);
+                    self.settings.ui_lang = ui_lang;
+                    sanitize_settings(&mut self.settings);
+                    webview2_ext::set_ram_saver_enabled(self.settings.ram_saver_mode);
                     self.download_manager.update_config(DownloaderConfig {
                         connections: self.settings.download_connections,
                         max_concurrent: self.settings.max_concurrent_downloads,
@@ -1263,7 +1263,7 @@ impl App {
                             let out = resolve_downloads_dir().join("sifttab-settings.json");
                             if let Ok(json) = serde_json::to_string_pretty(&self.settings) {
                                 if std::fs::write(&out, json).is_ok() {
-                                    self.emit_download_toast(
+                                    self.emit_status_toast(
                                         "started",
                                         "sifttab-settings.json",
                                         "Exported settings to Downloads",
@@ -1278,8 +1278,12 @@ impl App {
                                 {
                                     if let Ok(raw) = std::fs::read_to_string(&valid) {
                                         match serde_json::from_str::<Settings>(&raw) {
-                                            Ok(parsed) => {
+                                            Ok(mut parsed) => {
+                                                sanitize_settings(&mut parsed);
                                                 self.settings = parsed;
+                                                webview2_ext::set_ram_saver_enabled(
+                                                    self.settings.ram_saver_mode,
+                                                );
                                                 self.download_manager.update_config(
                                                     DownloaderConfig {
                                                         connections: self
@@ -1300,14 +1304,14 @@ impl App {
                                                     c.settings = self.settings.clone();
                                                 }
                                                 self.sync_ui();
-                                                self.emit_download_toast(
+                                                self.emit_status_toast(
                                                     "started",
                                                     "sifttab-settings.json",
                                                     "Settings imported successfully",
                                                 );
                                             }
                                             Err(_) => {
-                                                self.emit_download_toast(
+                                                self.emit_status_toast(
                                                     "blocked",
                                                     "sifttab-settings.json",
                                                     "Invalid settings JSON file",
@@ -1316,7 +1320,7 @@ impl App {
                                         }
                                     }
                                 } else {
-                                    self.emit_download_toast(
+                                    self.emit_status_toast(
                                         "blocked",
                                         "sifttab-settings.json",
                                         "Blocked invalid or oversized import path",
@@ -1348,7 +1352,7 @@ impl App {
                                     .map(|t| t.url.clone())
                                     .collect();
                                 if storage::save_workspace(&ws_path, &n, urls) {
-                                    self.emit_download_toast(
+                                    self.emit_status_toast(
                                         "started",
                                         &n,
                                         "Workspace saved",
@@ -1444,7 +1448,7 @@ impl App {
                             let out = resolve_downloads_dir().join("sifttab-bookmarks.html");
                             let html = storage::export_bookmarks_html(&self.bookmarks);
                             if std::fs::write(&out, html).is_ok() {
-                                self.emit_download_toast(
+                                self.emit_status_toast(
                                     "started",
                                     "sifttab-bookmarks.html",
                                     "Exported bookmarks to Downloads",
@@ -1471,14 +1475,15 @@ impl App {
                                         if let Ok(mut c) = self.lite_cache.write() {
                                             c.bookmarks = self.bookmarks.clone();
                                         }
-                                        self.emit_download_toast(
+                                        self.sync_ui();
+                                        self.emit_status_toast(
                                             "started",
                                             "Bookmarks Imported",
                                             &format!("Added {added} new bookmark(s)"),
                                         );
                                     }
                                 } else {
-                                    self.emit_download_toast(
+                                    self.emit_status_toast(
                                         "blocked",
                                         "bookmarks.html",
                                         "Blocked invalid or oversized import path",
@@ -1598,7 +1603,13 @@ impl App {
                         peak_total_pws_mb: 0.0,
                         peak_main_pws_mb: 0.0,
                     });
-                    if let Ok(v) = self.build_tab_webview(99, url, true) {
+                    let first_id = self
+                        .tab_manager
+                        .tabs
+                        .first()
+                        .map(|t| t.id)
+                        .unwrap_or(1);
+                    if let Ok(v) = self.build_tab_webview(first_id, url, true) {
                         if let Some(first) = self.tab_manager.tabs.first_mut() {
                             first.view = Some(v);
                             first.url = url.clone();
@@ -1963,6 +1974,9 @@ impl App {
         tab.has_snapshot = false;
         tab.sleeping_pending = false;
         tab.state = TabState::Sleeping;
+        if self.prewake_tab.map(|(pid, _)| pid) == Some(id) {
+            self.prewake_tab = None;
+        }
         self.sync_ui();
     }
 
@@ -2085,11 +2099,20 @@ impl App {
         }
         tab.waking = false;
         tab.waking_since = None;
-        let sx = tab.scroll_x;
-        let sy = tab.scroll_y;
+        let sx = if tab.scroll_x.is_finite() {
+            tab.scroll_x
+        } else {
+            0.0
+        };
+        let sy = if tab.scroll_y.is_finite() {
+            tab.scroll_y
+        } else {
+            0.0
+        };
         let form_json = tab
             .form_state_json
-            .clone()
+            .as_deref()
+            .and_then(sanitize_form_state_json)
             .unwrap_or_else(|| String::from("[]"));
 
         if let Some(view) = &tab.view {
@@ -2264,7 +2287,7 @@ impl App {
         }
     }
 
-    fn emit_download_toast(&self, kind: &str, file_name: &str, message: &str) {
+    fn emit_toast(&self, kind: &str, file_name: &str, message: &str, open_downloads_popup: bool) {
         let msg = RustToUi::DownloadToast {
             kind: kind.to_string(),
             file_name: file_name.to_string(),
@@ -2275,9 +2298,17 @@ impl App {
                 .chrome_view
                 .evaluate_script(&format!("window.__onRustMessage({payload});"));
         }
-        if kind == "started" || kind == "blocked" || kind == "threat" {
+        if open_downloads_popup && (kind == "started" || kind == "blocked" || kind == "threat") {
             self.emit_downloads_popup(true);
         }
+    }
+
+    fn emit_download_toast(&self, kind: &str, file_name: &str, message: &str) {
+        self.emit_toast(kind, file_name, message, true);
+    }
+
+    fn emit_status_toast(&self, kind: &str, title: &str, message: &str) {
+        self.emit_toast(kind, title, message, false);
     }
 
     fn panic_trim_background_tabs(&mut self) {
@@ -2299,7 +2330,7 @@ impl App {
         for id in ids_to_sleep {
             self.force_sleep_tab_state(id);
         }
-        self.emit_download_toast(
+        self.emit_status_toast(
             "started",
             "RAM Freed",
             &format!("Slept {count} background tab(s)."),
@@ -2395,8 +2426,12 @@ impl App {
             "remove" => {
                 if let Some(raw_name) = name {
                     let safe_name = crate::downloader::state::sanitize_filename(&raw_name);
-                    let target = ext_root.join(safe_name);
-                    if target.starts_with(&ext_root) && target.is_dir() {
+                    if safe_name.is_empty() || safe_name == "." || safe_name == ".." {
+                        log::warn!("Rejected invalid extension remove name: {raw_name}");
+                        return;
+                    }
+                    let target = ext_root.join(&safe_name);
+                    if target != ext_root && target.starts_with(&ext_root) && target.is_dir() {
                         let _ = std::fs::remove_dir_all(&target);
                     }
                 }
@@ -2686,6 +2721,9 @@ impl App {
     }
 
     fn close_tab_or_reopen(&mut self, id: u32) {
+        if self.prewake_tab.map(|(pid, _)| pid) == Some(id) {
+            self.prewake_tab = None;
+        }
         self.tab_manager.close_tab(id);
         self.tab_count
             .store(self.tab_manager.tabs.len(), Ordering::Relaxed);
@@ -2786,15 +2824,17 @@ fn render_diagnostics_html(
     last_pws: f64,
     flags_snapshot: &str,
 ) -> String {
+    let ver_esc = escape_html(runtime_ver);
+    let flags_esc = escape_html(flags_snapshot);
     format!(
         "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Lite Diagnostics</title>\
         <style>body{{font-family:'Segoe UI',sans-serif;padding:24px;background:#1e2024;color:#f2f4f8;}}\
         code{{background:#2b2d32;padding:2px 6px;border-radius:4px;}}</style></head><body>\
         <h2>SiftTab Diagnostics</h2>\
-        <p><b>WebView2 Runtime:</b> <code>{runtime_ver}</code></p>\
+        <p><b>WebView2 Runtime:</b> <code>{ver_esc}</code></p>\
         <p><b>Open Tabs:</b> {open_tabs}</p>\
         <p><b>Last Private WS:</b> {last_pws:.1} MB</p>\
-        <p><b>Experimental Flags:</b> <code>{flags_snapshot}</code></p>\
+        <p><b>Experimental Flags:</b> <code>{flags_esc}</code></p>\
         <p><b>Tracking Prevention:</b> Balanced</p>\
         </body></html>"
     )
@@ -2919,10 +2959,9 @@ fn render_extensions_html(enabled: bool) -> String {
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_default();
                 let esc = escape_html(&name);
-                let js_name = name.replace('\\', "\\\\").replace('\'', "\\'");
                 rows.push_str(&format!(
                     "<div class='row'><span><b>{esc}</b></span>\
-                    <button class='sec' onclick=\"cmd('remove', null, '{js_name}')\">Remove</button></div>"
+                    <button class='sec' data-name=\"{esc}\" onclick=\"cmd('remove', null, this.dataset.name)\">Remove</button></div>"
                 ));
             }
         }
@@ -3046,8 +3085,8 @@ button.sec{{background:#3d4048;color:#f2f4f8;}}
 <button class='sec' onclick='importCfg()'>Import JSON</button>
 <span id='msg'></span>
 <script>
-document.getElementById('engine').value = '{}';
-document.getElementById('ui_lang').value = '{}';
+document.getElementById('engine').value = {};
+document.getElementById('ui_lang').value = {};
 function exportCfg() {{
   window.ipc.postMessage(JSON.stringify({{ type:'settings_command', action:'export', path:null }}));
   document.getElementById('msg').textContent = 'Exported sifttab-settings.json to Downloads!';
@@ -3108,8 +3147,10 @@ function reset() {{
         s.download_connections,
         s.max_concurrent_downloads,
         s.download_speed_limit_kbps,
-        s.search_engine,
-        s.ui_lang
+        serde_json::to_string(allowed_search_engine(&s.search_engine))
+            .unwrap_or_else(|_| String::from("\"duckduckgo\"")),
+        serde_json::to_string(allowed_ui_lang(&s.ui_lang))
+            .unwrap_or_else(|_| String::from("\"en\""))
     )
 }
 
@@ -3269,4 +3310,135 @@ fn build_chrome_html() -> String {
     html.replace("/*__TOKENS__*/", tokens)
         .replace("/*__STYLE__*/", css)
         .replace("/*__SCRIPT__*/", js)
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct FormField {
+    k: String,
+    v: String,
+    c: bool,
+}
+
+fn sanitize_form_state_json(raw: &str) -> Option<String> {
+    let mut fields: Vec<FormField> = serde_json::from_str(raw).ok()?;
+    fields.truncate(60);
+    serde_json::to_string(&fields).ok()
+}
+
+fn allowed_search_engine(engine: &str) -> &'static str {
+    match engine {
+        "google" => "google",
+        "bing" => "bing",
+        "brave" => "brave",
+        _ => "duckduckgo",
+    }
+}
+
+fn allowed_ui_lang(lang: &str) -> &'static str {
+    if lang == "ar" {
+        "ar"
+    } else {
+        "en"
+    }
+}
+
+fn sanitize_settings(s: &mut Settings) {
+    s.budget_mb = if s.budget_mb.is_finite() {
+        s.budget_mb.clamp(200.0, 4096.0)
+    } else {
+        500.0
+    };
+    s.soft_limit_mb = if s.soft_limit_mb.is_finite() {
+        s.soft_limit_mb.clamp(150.0, 3500.0)
+    } else {
+        420.0
+    };
+    s.hard_limit_mb = if s.hard_limit_mb.is_finite() {
+        s.hard_limit_mb.clamp(200.0, 4000.0)
+    } else {
+        490.0
+    };
+    s.max_live = s.max_live.clamp(1, 10);
+    s.max_suspended = s.max_suspended.clamp(0, 20);
+    s.idle_suspend_secs = s.idle_suspend_secs.clamp(15, 3600);
+    s.download_connections = s.download_connections.clamp(1, 8);
+    s.max_concurrent_downloads = s.max_concurrent_downloads.clamp(1, 6);
+    s.auto_cache_cap_mb = s.auto_cache_cap_mb.clamp(50, 4096);
+    s.search_engine = allowed_search_engine(&s.search_engine).to_string();
+    s.ui_lang = allowed_ui_lang(&s.ui_lang).to_string();
+}
+
+fn extract_origin(url: &str) -> Option<(String, String)> {
+    let lower = url.trim().to_ascii_lowercase();
+    let (scheme, rest) = if let Some(r) = lower.strip_prefix("https://") {
+        ("https", r)
+    } else {
+        ("http", lower.strip_prefix("http://")?)
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host_port = authority.rsplit_once('@').map(|(_, h)| h).unwrap_or(authority);
+    if host_port.is_empty() {
+        return None;
+    }
+    Some((scheme.to_string(), host_port.to_string()))
+}
+
+fn is_page_meta_url_trusted(sender_uri: &str, reported_url: &str) -> bool {
+    let Some(sender_origin) = extract_origin(sender_uri) else {
+        return true;
+    };
+    let Some(reported_origin) = extract_origin(reported_url) else {
+        return false;
+    };
+    sender_origin == reported_origin
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_form_state_blocks_js_injection() {
+        assert!(sanitize_form_state_json("[]; alert(1);//").is_none());
+        let ok = sanitize_form_state_json(r#"[{"k":"q","v":"rust","c":false}]"#).unwrap();
+        assert_eq!(ok, r#"[{"k":"q","v":"rust","c":false}]"#);
+    }
+
+    #[test]
+    fn sanitize_settings_clamps_and_allowlists() {
+        let mut s = Settings {
+            budget_mb: f64::NAN,
+            soft_limit_mb: 10.0,
+            hard_limit_mb: 99999.0,
+            max_live: 99,
+            download_connections: 0,
+            search_engine: String::from("';alert(1);//"),
+            ui_lang: String::from("xx"),
+            ..Settings::default()
+        };
+        sanitize_settings(&mut s);
+        assert_eq!(s.budget_mb, 500.0);
+        assert_eq!(s.soft_limit_mb, 150.0);
+        assert_eq!(s.hard_limit_mb, 4000.0);
+        assert_eq!(s.max_live, 10);
+        assert_eq!(s.download_connections, 1);
+        assert_eq!(s.search_engine, "duckduckgo");
+        assert_eq!(s.ui_lang, "en");
+    }
+
+    #[test]
+    fn page_meta_origin_check_blocks_spoofing() {
+        assert!(is_page_meta_url_trusted(
+            "https://example.com/a",
+            "https://example.com/b"
+        ));
+        assert!(!is_page_meta_url_trusted(
+            "https://evil.com/",
+            "https://bank.com/"
+        ));
+        assert!(!is_page_meta_url_trusted(
+            "https://evil.com/",
+            "javascript:alert(1)"
+        ));
+    }
 }

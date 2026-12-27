@@ -50,7 +50,8 @@ pub fn assess_pre_download(url: &str, file_name: &str, _mime_type: &str) -> PreD
         ));
     }
 
-    let lower_name = file_name.trim().to_ascii_lowercase();
+    let sanitized = crate::downloader::state::sanitize_filename(file_name);
+    let lower_name = sanitized.trim().to_ascii_lowercase();
     let parts: Vec<&str> = lower_name.split('.').collect();
     if parts.len() >= 2 {
         let last_ext = parts[parts.len() - 1];
@@ -158,6 +159,14 @@ mod tests {
     fn blocks_double_extension_bidi_and_dangerous_scripts() {
         assert!(matches!(
             assess_pre_download("https://example.com/a", "invoice.pdf.exe", "application/octet-stream"),
+            PreDownloadVerdict::Block(_)
+        ));
+        assert!(matches!(
+            assess_pre_download("https://example.com/a", "invoice.pdf.exe.", "application/octet-stream"),
+            PreDownloadVerdict::Block(_)
+        ));
+        assert!(matches!(
+            assess_pre_download("https://example.com/a", "evil.scr.", "application/octet-stream"),
             PreDownloadVerdict::Block(_)
         ));
         assert!(matches!(

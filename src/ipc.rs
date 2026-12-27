@@ -318,7 +318,6 @@ pub fn is_safe_navigation_url(url: &str) -> bool {
         || lower.starts_with("lite://")
         || lower.starts_with("sift://")
         || lower == "about:blank"
-        || lower.starts_with("data:text/html")
 }
 
 fn default_true() -> bool {
@@ -340,7 +339,23 @@ pub fn is_homograph_spoof(url: &str) -> bool {
         .strip_prefix("https://")
         .or_else(|| lower.strip_prefix("http://"))
         .unwrap_or(&lower);
-    let host = without_scheme.split('/').next().unwrap_or("");
+    let authority = without_scheme
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("");
+    let host_port = authority
+        .rsplit_once('@')
+        .map(|(_, h)| h)
+        .unwrap_or(authority);
+    let host = if host_port.starts_with('[') {
+        host_port
+            .split(']')
+            .next()
+            .unwrap_or(host_port)
+            .trim_start_matches('[')
+    } else {
+        host_port.split(':').next().unwrap_or(host_port)
+    };
     if host.contains("xn--") {
         return true;
     }
@@ -464,5 +479,13 @@ mod tests {
         assert_eq!(normalize_address_input("localhost"), "http://localhost");
         assert_eq!(normalize_address_input("HTTPS://Site.COM/Path"), "https://Site.COM/Path");
         assert_eq!(normalize_address_input("HTTP://192.168.1.1"), "http://192.168.1.1");
+    }
+
+    #[test]
+    fn data_html_blocked_and_homograph_ignores_query() {
+        assert!(!is_safe_navigation_url("data:text/html,<script>alert(1)</script>"));
+        assert!(!is_homograph_spoof("https://example.com?q=café"));
+        assert!(!is_homograph_spoof("https://example.com#section-xn--test"));
+        assert!(is_homograph_spoof("https://trusted.com@аpple.com/login"));
     }
 }

@@ -97,7 +97,8 @@ impl Adblocker {
         if !*self.enabled.borrow() {
             return false;
         }
-        if !url.starts_with("http://") && !url.starts_with("https://") {
+        let lower_url = url.to_ascii_lowercase();
+        if !lower_url.starts_with("http://") && !lower_url.starts_with("https://") {
             return false;
         }
         {
@@ -171,7 +172,9 @@ fn build_engine_from_cached_lists(dir: &Path, engine_dat: &Path) -> Option<Engin
     }
     let engine = Engine::new_with_list_text(combined);
     let bytes = engine.serialize();
-    let _ = fs::write(engine_dat, bytes);
+    if let Err(err) = crate::session::write_bytes_atomic(engine_dat, &bytes) {
+        log::warn!("Failed to persist adblock engine {}: {err}", engine_dat.display());
+    }
     Some(engine)
 }
 
@@ -193,16 +196,20 @@ fn download_https(url: &str, dest: &Path) -> bool {
         return false;
     }
     let tmp = dest.with_extension("txt.tmp");
-    let status = Command::new("curl.exe")
+    #[cfg(windows)]
+    let curl_bin = "curl.exe";
+    #[cfg(not(windows))]
+    let curl_bin = "curl";
+    let status = Command::new(curl_bin)
         .args(["-fsSL", "--max-time", "20", "-o"])
         .arg(&tmp)
         .arg(url)
         .status();
     if matches!(status, Ok(s) if s.success()) {
-        if dest.exists() {
-            let _ = fs::remove_file(dest);
+        let non_empty = fs::metadata(&tmp).map(|m| m.len() > 0).unwrap_or(false);
+        if non_empty && crate::session::replace_file_atomic(&tmp, dest).is_ok() {
+            return true;
         }
-        return fs::rename(&tmp, dest).is_ok();
     }
     let _ = fs::remove_file(&tmp);
     false

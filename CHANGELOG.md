@@ -2,6 +2,24 @@
 
 All notable changes to **SiftTab** are documented here.
 
+## [0.4.5] - 2026-12-27
+### Security
+- **Wake-restore JS injection fix (`src/app.rs`):** validated and re-serialized `SleepState` form fields via typed `FormField` + `serde_json::to_string`, and verified `sx`/`sy` are finite.
+- **Privileged page XSS fixes (`src/app.rs`):** allowlisted `search_engine`/`ui_lang` with JSON escaping in `lite://settings`, moved `lite://extensions` remove names into HTML-escaped `data-name`, and escaped `runtime_ver`/`flags_snapshot` in diagnostics.
+- **Extension delete traversal guard (`src/app.rs`):** blocked empty/`.`.`..` names and required `target != ext_root` before `remove_dir_all`.
+- **Download safety bypass fix (`src/downloader/safety.rs`):** checked BiDi characters on raw filenames and ran extension/double-extension checks on sanitized filenames (blocks `evil.exe.`).
+- **Installer & updater hardening (`scripts/install.ps1`, `scripts/install.sh`, `src/updater.rs`):** made SHA-256 verification fail closed with temp-file atomic swaps, rejected `draft`/`prerelease`/older versions in self-updater, skipped blank/comment lines in `SHA256SUMS.txt`, and pinned updater download URLs to the repo's release path.
+- **Origin & navigation hardening (`src/app.rs`, `src/ipc.rs`):** enforced `PageMeta` origin matching, disallowed `data:text/html` top-level navigation, and fixed `is_homograph_spoof` host-only parsing.
+
+### Fixed
+- **RAM Saver resource filter (`src/webview2_ext.rs`):** fixed enum IDs to block `MEDIA | IMAGE | FONT` (`4 | 3 | 5`) instead of `STYLESHEET | IMAGE | SCRIPT`.
+- **Memory monitor UB (`src/memory_monitor.rs`):** aligned `UNICODE_STRING` buffer using `Vec<u64>` with explicit bounds/alignment validation.
+- **Linux adblock updater (`src/adblock.rs`):** switched from hardcoded `curl.exe` to platform `curl`, added atomic `engine.dat` writes, and case-insensitive scheme checks.
+- **Atomic storage & `.bak` recovery (`src/storage.rs`, `src/session.rs`, `src/settings.rs`, `src/downloader/state.rs`):** wrote JSON/part files atomically with unique temp names and backed up corrupt files instead of silently wiping data.
+- **Downloader reliability (`src/downloader/mod.rs`, `src/downloader/worker.rs`):** unified `pump_queue_shared` with per-host caps, added pause/cancel early-returns before disk writes/finalization, and verified EOF byte counts when `total_size` is known.
+- **UI & chrome polish (`ui/app.js`, `ui/index.html`, `ui/downloads.html`, `ui/style.css`):** stopped clipping tab context menus, closed `#dl-popup` on outside click/blur, stacked popup offsets below open bars, tightened keyboard shortcuts, hid `Cancel` on terminal download states, added `.toolbar` horizontal scroll, GB formatting, RTL drag indicator, theme tokens, and light-mode badge contrast.
+- **Windows installer, CI & scripts (`scripts/windows-installer.iss`, `scripts/benchmark_20_tabs.ps1`, `build.rs`, `.github/workflows/release.yml`, `.github/workflows/ci.yml`):** enabled silent WebView2 bootstrapper install, added `x64compatible` + `CloseApplications`, piped GitHub JSON via stdin in `install.sh`, updated `benchmark_20_tabs.ps1` to `sifttab`/`SiftTab`, enforced tag/version checks and lowercase `SHA256SUMS.txt` in `release.yml`, and added `permissions: contents: read` in `ci.yml`.
+
 ## [0.4.4] - 2026-12-27
 ### Fixed
 - **Windows WebView2 internal page IPC origin check:** accepted `http://lite.<page>` and `https://lite.<page>` alongside `lite://<page>` with strict delimiter checks (`src/ipc.rs`, `src/app.rs`), fixing `Settings`, `Downloads`, `Workspaces`, `Bookmarks`, and `Extensions` actions on Windows while rejecting spoofed origins.

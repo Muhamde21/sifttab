@@ -598,91 +598,13 @@ impl DownloadManager {
     /// Pumps queued downloads up to `max_concurrent` and enforces max 2 connections per domain
     /// whenever multiple concurrent downloads share the same host.
     pub fn pump_queue(&self) {
-        let mut to_launch = Vec::new();
-
-        {
-            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let max_conc = g.config.max_concurrent.max(1);
-            let default_conns = g.config.connections.clamp(1, segment::MAX_CONNECTIONS);
-
-            let mut host_active_counts: HashMap<String, usize> = HashMap::new();
-            let mut total_active = 0usize;
-            for it in &g.items {
-                let st = it.shared.lock().unwrap_or_else(|e| e.into_inner());
-                if matches!(
-                    st.part.status,
-                    DownloadStatus::Downloading | DownloadStatus::Probing
-                ) {
-                    total_active += 1;
-                    *host_active_counts.entry(it.host.clone()).or_insert(0) += 1;
-                }
-            }
-
-            while total_active < max_conc {
-                let Some(next_id) = g.queue.pop_front() else {
-                    break;
-                };
-                let Some(idx) = g.items.iter().position(|it| {
-                    it.shared.lock().unwrap_or_else(|e| e.into_inner()).part.id == next_id
-                }) else {
-                    continue;
-                };
-
-                let host = g.items[idx].host.clone();
-                let peers_on_host = host_active_counts.get(&host).copied().unwrap_or(0);
-                // Server-respect rule: max 2 concurrent connections per domain when multiple downloads share a host.
-                let allowed_conns = if peers_on_host >= 1 { 2 } else { default_conns };
-
-                if peers_on_host >= 1 {
-                    for it in &g.items {
-                        if it.host == host {
-                            let mut st = it.shared.lock().unwrap_or_else(|e| e.into_inner());
-                            st.max_workers_allowed = st.max_workers_allowed.min(2);
-                        }
-                    }
-                }
-
-                let ctrl = Arc::new(RunControls::new());
-                g.items[idx].controls = Some(Arc::clone(&ctrl));
-                let shared = Arc::clone(&g.items[idx].shared);
-                let cookies = g.items[idx].cookies_in_memory.clone();
-                {
-                    let mut st = shared.lock().unwrap_or_else(|e| e.into_inner());
-                    st.part.status = DownloadStatus::Probing;
-                    st.max_workers_allowed = allowed_conns;
-                }
-
-                total_active += 1;
-                *host_active_counts.entry(host).or_insert(0) += 1;
-                to_launch.push((next_id, shared, ctrl, cookies, allowed_conns));
-            }
-        }
-
-        for (id, shared, ctrl, cookies, conns) in to_launch {
-            self.spawn_job(id, shared, ctrl, cookies, conns);
-        }
-    }
-
-    fn spawn_job(
-        &self,
-        id: u64,
-        shared: Arc<Mutex<SharedRunState>>,
-        controls: Arc<RunControls>,
-        cookies: Option<String>,
-        connections: usize,
-    ) {
-        spawn_job_with_handle(
-            id,
-            shared,
-            controls,
-            cookies,
-            connections,
-            Arc::clone(&self.inner),
-            self.client.clone(),
-            Arc::clone(&self.speed_limiter),
-            self.downloads_dir.clone(),
-            self.proxy.clone(),
-            self.runtime.handle().clone(),
+        pump_queue_shared(
+            &self.inner,
+            &self.client,
+            &self.speed_limiter,
+            &self.downloads_dir,
+            &self.proxy,
+            self.runtime.handle(),
         );
     }
 
@@ -843,94 +765,99 @@ fn spawn_job_with_handle(
             let _ = p.send_event(UserEvent::DownloadsUpdated);
         }
 
-        pump_queue_from_parts(
-            inner_done,
-            client_done,
-            limiter_done,
-            dl_dir_done,
-            proxy_done,
-            handle_done,
+        pump_queue_shared(
+            &inner_done,
+            &client_done,
+            &limiter_done,
+            &dl_dir_done,
+            &proxy_done,
+            &handle_done,
         );
     });
 }
 
-fn pump_queue_from_parts(
-    inner: Arc<Mutex<ManagerInner>>,
-    client: Client,
-    limiter: Arc<GlobalSpeedLimiter>,
-    downloads_dir: PathBuf,
-    proxy: Option<EventLoopProxy<UserEvent>>,
-    handle: tokio::runtime::Handle,
+fn pump_queue_shared(
+    inner: &Arc<Mutex<ManagerInner>>,
+    client: &Client,
+    limiter: &Arc<GlobalSpeedLimiter>,
+    downloads_dir: &Path,
+    proxy: &Option<EventLoopProxy<UserEvent>>,
+    handle: &tokio::runtime::Handle,
 ) {
-    let next_job = {
+    let mut to_launch = Vec::new();
+
+    {
         let mut g = inner.lock().unwrap_or_else(|e| e.into_inner());
         let max_conc = g.config.max_concurrent.max(1);
         let default_conns = g.config.connections.clamp(1, segment::MAX_CONNECTIONS);
-        let active_total = g
-            .items
-            .iter()
-            .filter(|it| {
-                matches!(
-                    it.shared
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .part
-                        .status,
-                    DownloadStatus::Downloading | DownloadStatus::Probing
-                )
-            })
-            .count();
-        if active_total >= max_conc {
-            None
-        } else {
-            g.queue.pop_front().and_then(|next_id| {
-                let idx = g.items.iter().position(|it| {
-                    it.shared.lock().unwrap_or_else(|e| e.into_inner()).part.id == next_id
-                })?;
-                let host = g.items[idx].host.clone();
-                let peers = g
-                    .items
-                    .iter()
-                    .filter(|it| {
-                        it.host == host
-                            && matches!(
-                                it.shared
-                                    .lock()
-                                    .unwrap_or_else(|e| e.into_inner())
-                                    .part
-                                    .status,
-                                DownloadStatus::Downloading | DownloadStatus::Probing
-                            )
-                    })
-                    .count();
-                let conns = if peers >= 1 { 2 } else { default_conns };
-                let ctrl = Arc::new(RunControls::new());
-                g.items[idx].controls = Some(Arc::clone(&ctrl));
-                let shared = Arc::clone(&g.items[idx].shared);
-                let cookies = g.items[idx].cookies_in_memory.clone();
-                {
-                    let mut st = shared.lock().unwrap_or_else(|e| e.into_inner());
-                    st.part.status = DownloadStatus::Probing;
-                    st.max_workers_allowed = conns;
-                }
-                Some((next_id, shared, ctrl, cookies, conns))
-            })
-        }
-    };
 
-    if let Some((id, shared, ctrl, cookies, conns)) = next_job {
+        let mut host_active_counts: HashMap<String, usize> = HashMap::new();
+        let mut total_active = 0usize;
+        for it in &g.items {
+            let st = it.shared.lock().unwrap_or_else(|e| e.into_inner());
+            if matches!(
+                st.part.status,
+                DownloadStatus::Downloading | DownloadStatus::Probing
+            ) {
+                total_active += 1;
+                *host_active_counts.entry(it.host.clone()).or_insert(0) += 1;
+            }
+        }
+
+        while total_active < max_conc {
+            let Some(next_id) = g.queue.pop_front() else {
+                break;
+            };
+            let Some(idx) = g.items.iter().position(|it| {
+                it.shared.lock().unwrap_or_else(|e| e.into_inner()).part.id == next_id
+            }) else {
+                continue;
+            };
+
+            let host = g.items[idx].host.clone();
+            let peers_on_host = host_active_counts.get(&host).copied().unwrap_or(0);
+            // Server-respect rule: max 2 concurrent connections per domain when multiple downloads share a host.
+            let allowed_conns = if peers_on_host >= 1 { 2 } else { default_conns };
+
+            if peers_on_host >= 1 {
+                for it in &g.items {
+                    if it.host == host {
+                        let mut st = it.shared.lock().unwrap_or_else(|e| e.into_inner());
+                        st.max_workers_allowed = st.max_workers_allowed.min(2);
+                    }
+                }
+            }
+
+            let ctrl = Arc::new(RunControls::new());
+            g.items[idx].controls = Some(Arc::clone(&ctrl));
+            let shared = Arc::clone(&g.items[idx].shared);
+            let cookies = g.items[idx].cookies_in_memory.clone();
+            {
+                let mut st = shared.lock().unwrap_or_else(|e| e.into_inner());
+                st.part.status = DownloadStatus::Probing;
+                st.max_workers_allowed = allowed_conns;
+            }
+            g.dirty = true;
+
+            total_active += 1;
+            *host_active_counts.entry(host).or_insert(0) += 1;
+            to_launch.push((next_id, shared, ctrl, cookies, allowed_conns));
+        }
+    }
+
+    for (id, shared, ctrl, cookies, conns) in to_launch {
         spawn_job_with_handle(
             id,
             shared,
             ctrl,
             cookies,
             conns,
-            inner,
-            client,
-            limiter,
-            downloads_dir,
-            proxy,
-            handle,
+            Arc::clone(inner),
+            client.clone(),
+            Arc::clone(limiter),
+            downloads_dir.to_path_buf(),
+            proxy.clone(),
+            handle.clone(),
         );
     }
 }

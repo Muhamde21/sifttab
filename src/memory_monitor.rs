@@ -381,12 +381,18 @@ fn query_command_line(pid: u32) -> Option<String> {
             return None;
         }
 
-        let mut buf = vec![0u8; needed as usize];
+        let buf_len = (needed as usize).div_ceil(size_of::<u64>());
+        let mut buf = vec![0u64; buf_len];
+        let buf_bytes = buf.len() * size_of::<u64>();
+        if buf_bytes < size_of::<UNICODE_STRING>() {
+            let _ = CloseHandle(handle);
+            return None;
+        }
         let status = NtQueryInformationProcess(
             handle,
             PROCESS_COMMAND_LINE_INFORMATION,
             buf.as_mut_ptr().cast(),
-            needed,
+            buf_bytes as u32,
             &mut needed,
         );
         let _ = CloseHandle(handle);
@@ -399,7 +405,19 @@ fn query_command_line(pid: u32) -> Option<String> {
         if ustr.Buffer.is_null() || ustr.Length == 0 {
             return None;
         }
-        let slice = core::slice::from_raw_parts(ustr.Buffer.0, (ustr.Length / 2) as usize);
+        let buf_start = buf.as_ptr() as usize;
+        let buf_end = buf_start.saturating_add(buf_bytes);
+        let str_start = ustr.Buffer.0 as usize;
+        let str_len = ustr.Length as usize;
+        let str_end = str_start.checked_add(str_len)?;
+        if str_start < buf_start
+            || str_end > buf_end
+            || !str_start.is_multiple_of(core::mem::align_of::<u16>())
+            || !str_len.is_multiple_of(2)
+        {
+            return None;
+        }
+        let slice = core::slice::from_raw_parts(ustr.Buffer.0, str_len / 2);
         Some(String::from_utf16_lossy(slice))
     }
 }

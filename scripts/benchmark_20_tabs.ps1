@@ -1,6 +1,6 @@
 param(
     [int]$DurationSeconds = 45,
-    [string]$ExePath = "$PSScriptRoot\..\target\release\lite-browser.exe"
+    [string]$ExePath = "$PSScriptRoot\..\target\release\sifttab.exe"
 )
 
 if (-not (Test-Path $ExePath)) {
@@ -8,9 +8,9 @@ if (-not (Test-Path $ExePath)) {
     exit 1
 }
 
-Stop-Process -Name "lite-browser" -Force -ErrorAction SilentlyContinue
-$csv = "$env:LOCALAPPDATA\LiteBrowser\memory_log.csv"
-$sess = "$env:LOCALAPPDATA\LiteBrowser\session.json"
+Stop-Process -Name "sifttab" -Force -ErrorAction SilentlyContinue
+$csv = "$env:LOCALAPPDATA\SiftTab\memory_log.csv"
+$sess = "$env:LOCALAPPDATA\SiftTab\session.json"
 if (Test-Path $csv) { Remove-Item $csv -Force }
 if (Test-Path $sess) { Remove-Item $sess -Force }
 

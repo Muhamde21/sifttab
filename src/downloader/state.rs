@@ -174,21 +174,8 @@ pub fn filename_from_url(url: &str) -> String {
 }
 
 pub fn save_part_atomic(part_path: &Path, state: &PartState) -> Result<(), String> {
-    if let Some(parent) = part_path.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    let mut tmp_os = part_path.as_os_str().to_os_string();
-    tmp_os.push(".tmp");
-    let tmp_path = PathBuf::from(tmp_os);
-
     let json = serde_json::to_vec_pretty(state).map_err(|e| e.to_string())?;
-    {
-        let mut f = fs::File::create(&tmp_path).map_err(|e| e.to_string())?;
-        f.write_all(&json).map_err(|e| e.to_string())?;
-        f.sync_all().map_err(|e| e.to_string())?;
-    }
-    fs::rename(&tmp_path, part_path).map_err(|e| e.to_string())?;
-    Ok(())
+    crate::session::write_bytes_atomic(part_path, &json)
 }
 
 pub fn load_part_state(part_path: &Path) -> Result<PartState, String> {
