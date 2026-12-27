@@ -2,6 +2,16 @@
 
 All notable changes to **SiftTab** are documented here.
 
+## [0.4.2] - 2026-12-27
+### Added
+- **Workspaces (`lite://workspaces`):** save named groups of open tabs; restored background tabs start **sleeping** to keep RAM minimal.
+- **Zen / Focus Mode (`F10`):** hide/show the entire top chrome for distraction-free reading or video.
+- **Collapsible Bookmarks Bar (`Ctrl+Shift+B`):** quick-access top bookmarks strip directly under the address bar.
+- **Wide 10s README Tour GIF** and updated **3-way Chrome / Edge / SiftTab** RAM comparison chart (`assets/ram-comparison.svg`).
+
+### Fixed
+- **Windows silent installer (`winget` compatibility):** added `skipifsilent runhidden` on WebView2 Bootstrapper and `HKLM64` / `WOW6432Node` detection in `NeedsWebView2()`.
+
 ## [0.4.1] - 2026-12-27
 ### Added
 - **Tab Groups context menu & actions:** right-click any tab to pin/unpin, mute/unmute, assign a group (`Work`, `Dev`, `Read`), or sleep an entire group in one click.
