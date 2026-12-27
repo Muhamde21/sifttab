@@ -879,6 +879,12 @@ impl App {
                                 &pdf_name,
                                 "Saving page as PDF to Downloads...",
                             );
+                        } else {
+                            self.emit_status_toast(
+                                "blocked",
+                                "Save as PDF",
+                                "Save as PDF is not supported on this platform yet.",
+                            );
                         }
                     }
                 }
@@ -3035,10 +3041,11 @@ fn render_settings_html(s: &Settings, last_pws: f64, open_tabs: usize) -> String
     format!(
         r#"<!DOCTYPE html><html><head><meta charset='utf-8'><title>SiftTab Settings</title>
 <style>
-body{{font-family:system-ui,'Segoe UI',sans-serif;padding:24px;background:#14161a;color:#f2f4f8;max-width:720px;margin:auto;}}
+body{{font-family:system-ui,'Segoe UI',sans-serif;padding:24px;background:#14161a;color:#f2f4f8;max-width:720px;margin:auto;color-scheme:dark;}}
 h2{{margin-bottom:16px;}} .card{{background:#1e2024;border:1px solid #30343c;padding:16px;border-radius:10px;margin-bottom:16px;}}
 label{{display:flex;justify-content:space-between;align-items:center;margin:8px 0;font-size:14px;gap:12px;}}
-input,select{{background:#14161a;color:#f2f4f8;border:1px solid #3d4048;border-radius:6px;padding:4px 8px;width:180px;}}
+input,select{{background:#14161a;color:#f2f4f8;border:1px solid #3d4048;border-radius:6px;padding:4px 8px;width:180px;color-scheme:dark;}}
+select option{{background:#14161a;color:#f2f4f8;}}
 button{{padding:8px 16px;border:none;border-radius:6px;background:#12a594;color:#0b1413;font-weight:600;cursor:pointer;margin-right:8px;}}
 button.sec{{background:#3d4048;color:#f2f4f8;}}
 </style></head><body>

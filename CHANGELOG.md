@@ -2,6 +2,13 @@
 
 All notable changes to **SiftTab** are documented here.
 
+## [0.4.6] - 2026-12-27
+### Fixed
+- **Settings dropdown contrast (`lite://settings`):** added `color-scheme: dark` and explicit dark `select option` styling so `UI Language` and `Search Engine` stay readable on Linux GTK/WebKitGTK and Windows.
+- **Private tab indicator (`ui/app.js`, `ui/style.css`):** added distinct `.tab.private` dashed violet border, subtle tint, and lock prefix so private tabs are unmistakable from normal tabs.
+- **Narrow window address bar (`ui/style.css`):** raised `.address-form` `min-width` to `140px` so the URL bar stays usable on 520px-wide windows.
+- **Unsupported `Save as PDF` feedback (`src/app.rs`):** displays a clear status toast instead of failing silently on platforms without PDF printing support.
+
 ## [0.4.5] - 2026-12-27
 ### Security
 - **Wake-restore JS injection fix (`src/app.rs`):** validated and re-serialized `SleepState` form fields via typed `FormField` + `serde_json::to_string`, and verified `sx`/`sy` are finite.

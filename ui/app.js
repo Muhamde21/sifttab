@@ -336,6 +336,7 @@
     const nextClass =
       "tab" +
       (tab.active ? " active" : "") +
+      (tab.is_private ? " private" : "") +
       (state === "suspended" ? " suspended" : state === "sleeping" ? " sleeping" : "") +
       (isCollapsed ? " group-collapsed" : "");
     if (rec.el.className !== nextClass) {

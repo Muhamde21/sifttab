@@ -95,6 +95,21 @@ html, body {
   border-inline-start: 2px solid var(--accent);
 }
 
+.tab.private {
+  border-style: dashed;
+  border-color: #a855f7;
+  background: rgba(168, 85, 247, 0.12);
+}
+
+.tab.private.active {
+  border-bottom: 2px solid #a855f7;
+}
+
+.tab.private .tab-title::before {
+  content: "🔒 ";
+  font-size: 11px;
+}
+
 .tab-state-dot {
   width: 6px;
   height: 6px;
@@ -197,7 +212,7 @@ html, body {
   display: flex;
   align-items: center;
   flex: 1 1 auto;
-  min-width: 0;
+  min-width: 140px;
   gap: var(--sp-1);
   padding: 0 var(--sp-2);
   height: 30px;
