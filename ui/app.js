@@ -14,6 +14,7 @@
   const quickSwitcher = document.getElementById("quick-switcher");
   const qsInput = document.getElementById("qs-input");
   const updatePill = document.getElementById("update-pill");
+  const bookmarksBar = document.getElementById("bookmarks-bar");
   const updateText = document.getElementById("update-text");
   const updateOpen = document.getElementById("update-open");
   const updateSkip = document.getElementById("update-skip");
@@ -388,6 +389,19 @@
       const isHttp = u.startsWith("http://");
       secIcon.classList.toggle("warn", isHttp);
       secIconUse.setAttribute("href", isHttp ? "#i-warn" : "#i-lock");
+
+      if (bookmarksBar && Array.isArray(msg.bookmarks)) {
+        bookmarksBar.innerHTML = "";
+        for (const [bTitle, bUrl] of msg.bookmarks) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "bm-chip";
+          btn.textContent = bTitle || bUrl;
+          btn.title = bUrl;
+          btn.addEventListener("click", () => send({ type: "navigate", input: bUrl }));
+          bookmarksBar.appendChild(btn);
+        }
+      }
     } else if (msg.type === "suggestions") {
       suggestionsEl.innerHTML = "";
       const items = msg.items || [];
@@ -454,6 +468,11 @@
     } else if (msg.type === "toggle_find_bar") {
       findBar.hidden = !findBar.hidden;
       if (!findBar.hidden) { findInput.focus(); findInput.select(); }
+    } else if (msg.type === "toggle_bookmarks_bar") {
+      if (bookmarksBar) {
+        bookmarksBar.hidden = !bookmarksBar.hidden;
+        syncChromeHeightOuter();
+      }
     } else if (msg.type === "update_available") {
       latestUpdate = { version: msg.version, url: msg.url };
       updateText.textContent = "New version " + msg.version + " available";
@@ -477,6 +496,7 @@
     if (dlToast && !dlToast.hidden) extra += 42;
     if (quickSwitcher && !quickSwitcher.hidden) extra += 38;
     if (updatePill && !updatePill.hidden) extra += 32;
+    if (bookmarksBar && !bookmarksBar.hidden) extra += 28;
     if (suggestionsEl && !suggestionsEl.hidden) {
       extra = Math.max(extra, suggestionsEl.offsetHeight || 0);
     }
@@ -573,6 +593,15 @@
     if (e.key === "F11") {
       e.preventDefault();
       send({ type: "toggle_fullscreen" });
+    } else if (e.key === "F10") {
+      e.preventDefault();
+      send({ type: "toggle_zen_mode" });
+    } else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "b") {
+      e.preventDefault();
+      if (bookmarksBar) {
+        bookmarksBar.hidden = !bookmarksBar.hidden;
+        syncChromeHeightOuter();
+      }
     } else if (e.key === "F12") {
       e.preventDefault();
       send({ type: "open_dev_tools" });

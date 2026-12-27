@@ -97,7 +97,15 @@ cargo build --release
 
 Full measured tables & reports: [English](docs/edge_comparison_and_progress_en.md) · [العربية](docs/edge_comparison_and_progress_ar.md)
 
-### 20-Tab RAM Benchmark
+### 20-Tab RAM Benchmark (Live Head-to-Head)
+
+| Browser | Processes | Private WS (Task Manager) | Private Bytes | Working Set |
+|---|---:|---:|---:|---:|
+| **Google Chrome `159.0.8154.113`** | 52 | 1,247.8 MB | 1,817.9 MB | 3,333.7 MB |
+| **Microsoft Edge `159.0.4402.78`** | 43 | 1,134.2 MB | 1,623.9 MB | 2,814.7 MB |
+| **SiftTab (3-tier sleeping)** | **10** | **419.4 MB (-66.4% vs Chrome)** | **541.0 MB** | **874.1 MB** |
+
+*(63.0% less Private Working Set than Edge, 66.4% less than Chrome — strictly under the 500 MB Private WS target.)*
 
 ```powershell
 .\scripts\benchmark_20_tabs.ps1

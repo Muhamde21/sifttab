@@ -25,6 +25,7 @@ pub enum UiToRust {
     ReorderTabs { ids: Vec<u32> },
     ToggleMuteTab { id: u32 },
     ToggleFullscreen,
+    ToggleZenMode,
     OpenDevTools,
     SetChromeExtraHeight { extra_h: u32 },
     CloseTab { id: u32 },
@@ -140,6 +141,7 @@ pub enum RustToUi {
         performance_mode: bool,
         active_downloads: usize,
         ui_lang: String,
+        bookmarks: Vec<(String, String)>,
     },
     FocusAddressBar,
     MemoryUpdate {
@@ -170,6 +172,7 @@ pub enum RustToUi {
     },
     ToggleQuickSwitcher,
     ToggleFindBar,
+    ToggleBookmarksBar,
 }
 
 /// Converts user address-bar input into a navigable URL or search query.

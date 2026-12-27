@@ -151,6 +151,7 @@ pub struct App {
     pub dark_mode: bool,
     pub bench_dl: Option<BenchDownloadState>,
     pub chrome_extra_h: u32,
+    pub zen_mode: bool,
 }
 
 impl App {
@@ -320,6 +321,7 @@ impl App {
             dark_mode: initial_dark,
             bench_dl: None,
             chrome_extra_h: 0,
+            zen_mode: false,
         };
 
         if !app.restore_session() {
@@ -494,6 +496,8 @@ impl App {
                     else if (e.ctrlKey && e.key.toLowerCase() === "j") action = "downloads";
                     else if (e.ctrlKey && e.key.toLowerCase() === "k") action = "quick_switcher";
                     else if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === "f") action = "find";
+                    else if (e.key === "F10") action = "zen_mode";
+                    else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "b") action = "bookmarks_bar";
                     else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "n") action = "new_private_tab";
                     else if (e.key === "F5" || (e.ctrlKey && e.key.toLowerCase() === "r")) action = "reload";
                     else if (e.altKey && e.key === "ArrowLeft") action = "back";
@@ -823,6 +827,11 @@ impl App {
                     self.window.set_fullscreen(None);
                 }
             }
+            UiToRust::ToggleZenMode => {
+                self.zen_mode = !self.zen_mode;
+                let _ = self.chrome_view.set_visible(!self.zen_mode);
+                self.resize();
+            }
             UiToRust::OpenDevTools => {
                 if let Some(active) = self.tab_manager.active() {
                     if let Some(ref view) = active.view {
@@ -1125,9 +1134,14 @@ impl App {
                         }
                     }
                     "fullscreen" => self.handle_ui_message(UiToRust::ToggleFullscreen),
+                    "zen_mode" => self.handle_ui_message(UiToRust::ToggleZenMode),
                     "devtools" => self.handle_ui_message(UiToRust::OpenDevTools),
                     "bookmarks_bar" => {
-                        let _ = self.create_tab(Some(String::from("lite://bookmarks")), true);
+                        if let Ok(p) = serde_json::to_string(&RustToUi::ToggleBookmarksBar) {
+                            let _ = self
+                                .chrome_view
+                                .evaluate_script(&format!("window.__onRustMessage({p});"));
+                        }
                     }
                     "reload" => self.handle_ui_message(UiToRust::Reload),
                     "back" => self.handle_ui_message(UiToRust::Back),
@@ -2599,8 +2613,16 @@ impl App {
             .window
             .inner_size()
             .to_logical::<u32>(self.window.scale_factor());
-        let total_chrome = CHROME_HEIGHT + self.chrome_extra_h;
-        let _ = self.chrome_view.set_bounds(chrome_rect_h(logical.width, total_chrome));
+        let total_chrome = if self.zen_mode {
+            0
+        } else {
+            CHROME_HEIGHT + self.chrome_extra_h
+        };
+        if !self.zen_mode {
+            let _ = self
+                .chrome_view
+                .set_bounds(chrome_rect_h(logical.width, total_chrome));
+        }
         let content = content_rect_h(logical.width, logical.height, total_chrome);
         for tab in &self.tab_manager.tabs {
             if let Some(view) = &tab.view {
@@ -2651,6 +2673,12 @@ impl App {
             performance_mode: self.settings.performance_mode,
             active_downloads,
             ui_lang: self.settings.ui_lang.clone(),
+            bookmarks: self
+                .bookmarks
+                .iter()
+                .take(10)
+                .map(|b| (b.title.clone(), b.url.clone()))
+                .collect(),
         };
         if let Ok(json) = serde_json::to_string(&payload) {
             let _ = self
