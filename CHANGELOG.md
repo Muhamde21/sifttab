@@ -2,6 +2,15 @@
 
 All notable changes to **SiftTab** are documented here.
 
+## [0.5.0] - 2026-12-27
+### Added
+- Added 20 tab tools to the tab context menu: duplicate; move first/last; close tabs to the right, others, same site, duplicates, group, or other groups; reload/mute/unmute a group; sleep all other tabs; close sleeping or unpinned tabs; pin/unpin all tabs; sort by title/site; reverse tab order; and group tabs by site.
+- Tab actions retain private-tab isolation when duplicating, do not close the selected tab for close-right/close-others/site/duplicates actions, and skip persisted session data for private tabs.
+
+### Improved
+- RAM Saver now starts reclaiming memory at 70% of the configured budget and applies the hard limit at 85% of budget. Eligible idle background tabs are suspended or slept after at most 60 seconds while RAM Saver is enabled.
+- The tab context menu now has a bounded scroll area so the expanded action list remains usable on short windows.
+
 ## [0.4.8] - 2026-12-27
 ### Security
 - **Untrusted download recovery state (`src/downloader/state.rs`, `src/downloader/mod.rs`):** validate recovered target paths against the canonical Downloads directory, reject symlink targets, and recheck paths before resume or cancel so a crafted `.lite-part` file cannot delete or overwrite another file.

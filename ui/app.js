@@ -198,6 +198,13 @@
     };
     addBtn(tab.pinned ? "Unpin Tab" : "Pin Tab", () => send({ type: "toggle_pin_tab", id: tab.id }));
     addBtn(tab.muted ? "Unmute Tab" : "Mute Tab", () => send({ type: "toggle_mute_tab", id: tab.id }));
+    addBtn("Duplicate Tab", () => send({ type: "tab_action", id: tab.id, action: "duplicate" }));
+    addBtn("Move Tab to First", () => send({ type: "tab_action", id: tab.id, action: "move_first" }));
+    addBtn("Move Tab to Last", () => send({ type: "tab_action", id: tab.id, action: "move_last" }));
+    addBtn("Close Tabs to the Right", () => send({ type: "tab_action", id: tab.id, action: "close_right" }));
+    addBtn("Close Other Tabs", () => send({ type: "tab_action", id: tab.id, action: "close_others" }));
+    addBtn("Close Tabs from This Site", () => send({ type: "tab_action", id: tab.id, action: "close_site" }));
+    addBtn("Close Duplicate Tabs", () => send({ type: "tab_action", id: tab.id, action: "close_duplicates" }));
     addBtn("Never Sleep This Site", () => send({ type: "toggle_never_sleep_site", id: tab.id }));
     addSep();
     for (const g of ["Work", "Dev", "Read"]) {
@@ -214,8 +221,23 @@
         }
       });
       addBtn("Sleep Group: " + tab.group, () => send({ type: "sleep_group", group: tab.group }));
+      addBtn("Close Group: " + tab.group, () => send({ type: "tab_action", id: tab.id, action: "close_group" }));
+      addBtn("Close Other Groups", () => send({ type: "tab_action", id: tab.id, action: "close_other_groups" }));
+      addBtn("Reload Group", () => send({ type: "tab_action", id: tab.id, action: "reload_group" }));
+      addBtn("Mute Group", () => send({ type: "tab_action", id: tab.id, action: "mute_group" }));
+      addBtn("Unmute Group", () => send({ type: "tab_action", id: tab.id, action: "unmute_group" }));
     }
-    ctxMenu.style.left = Math.min(x, Math.max(4, window.innerWidth - 180)) + "px";
+    addSep();
+    addBtn("Sleep All Other Tabs", () => send({ type: "tab_action", id: tab.id, action: "sleep_others" }));
+    addBtn("Close All Sleeping Tabs", () => send({ type: "tab_action", id: tab.id, action: "close_sleeping" }));
+    addBtn("Close All Unpinned Tabs", () => send({ type: "tab_action", id: tab.id, action: "close_unpinned" }));
+    addBtn("Pin All Tabs", () => send({ type: "tab_action", id: tab.id, action: "pin_all" }));
+    addBtn("Unpin All Tabs", () => send({ type: "tab_action", id: tab.id, action: "unpin_all" }));
+    addBtn("Sort Tabs by Title", () => send({ type: "tab_action", id: tab.id, action: "sort_title" }));
+    addBtn("Sort Tabs by Site", () => send({ type: "tab_action", id: tab.id, action: "sort_site" }));
+    addBtn("Reverse Tab Order", () => send({ type: "tab_action", id: tab.id, action: "reverse" }));
+    addBtn("Group Tabs by Site", () => send({ type: "tab_action", id: tab.id, action: "group_site" }));
+    ctxMenu.style.left = Math.min(x, Math.max(4, window.innerWidth - 230)) + "px";
     ctxMenu.style.top = Math.min(y, 120) + "px";
     ctxMenu.hidden = false;
     syncChromeHeightOuter();

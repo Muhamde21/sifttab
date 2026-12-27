@@ -29,6 +29,7 @@ pub enum UiToRust {
     ApplyUpdate,
     ReorderTabs { ids: Vec<u32> },
     ToggleMuteTab { id: u32 },
+    TabAction { id: u32, action: String },
     ToggleFullscreen,
     ToggleZenMode,
     OpenDevTools,
@@ -349,10 +350,7 @@ pub fn is_homograph_spoof(url: &str) -> bool {
         .strip_prefix("https://")
         .or_else(|| lower.strip_prefix("http://"))
         .unwrap_or(&lower);
-    let authority = without_scheme
-        .split(['/', '?', '#'])
-        .next()
-        .unwrap_or("");
+    let authority = without_scheme.split(['/', '?', '#']).next().unwrap_or("");
     let host_port = authority
         .rsplit_once('@')
         .map(|(_, h)| h)
@@ -477,15 +475,27 @@ mod tests {
     fn lite_page_origin_accepts_wry_windows_and_blocks_spoofs() {
         assert!(is_lite_page_origin("lite://settings", "settings"));
         assert!(is_lite_page_origin("http://lite.settings/", "settings"));
-        assert!(is_lite_page_origin("https://lite.downloads/?a=1", "downloads"));
+        assert!(is_lite_page_origin(
+            "https://lite.downloads/?a=1",
+            "downloads"
+        ));
         assert!(is_lite_page_origin("http://lite.workspaces", "workspaces"));
-        assert!(!is_lite_page_origin("http://lite.settings.evil.com/", "settings"));
-        assert!(!is_lite_page_origin("https://example.com/lite://settings", "settings"));
+        assert!(!is_lite_page_origin(
+            "http://lite.settings.evil.com/",
+            "settings"
+        ));
+        assert!(!is_lite_page_origin(
+            "https://example.com/lite://settings",
+            "settings"
+        ));
     }
 
     #[test]
     fn browser_shortcuts_require_native_or_matching_lite_origin() {
-        assert!(is_trusted_shortcut_source("lite://accel", "https://example.com"));
+        assert!(is_trusted_shortcut_source(
+            "lite://accel",
+            "https://example.com"
+        ));
         assert!(is_trusted_shortcut_source(
             "lite://settings",
             "lite://settings"
@@ -506,15 +516,26 @@ mod tests {
 
     #[test]
     fn localhost_and_uppercase_schemes_work() {
-        assert_eq!(normalize_address_input("localhost:3000"), "http://localhost:3000");
+        assert_eq!(
+            normalize_address_input("localhost:3000"),
+            "http://localhost:3000"
+        );
         assert_eq!(normalize_address_input("localhost"), "http://localhost");
-        assert_eq!(normalize_address_input("HTTPS://Site.COM/Path"), "https://Site.COM/Path");
-        assert_eq!(normalize_address_input("HTTP://192.168.1.1"), "http://192.168.1.1");
+        assert_eq!(
+            normalize_address_input("HTTPS://Site.COM/Path"),
+            "https://Site.COM/Path"
+        );
+        assert_eq!(
+            normalize_address_input("HTTP://192.168.1.1"),
+            "http://192.168.1.1"
+        );
     }
 
     #[test]
     fn data_html_blocked_and_homograph_ignores_query() {
-        assert!(!is_safe_navigation_url("data:text/html,<script>alert(1)</script>"));
+        assert!(!is_safe_navigation_url(
+            "data:text/html,<script>alert(1)</script>"
+        ));
         assert!(!is_homograph_spoof("https://example.com?q=café"));
         assert!(!is_homograph_spoof("https://example.com#section-xn--test"));
         assert!(is_homograph_spoof("https://trusted.com@аpple.com/login"));

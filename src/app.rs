@@ -844,6 +844,251 @@ impl App {
                     self.sync_ui();
                 }
             }
+            UiToRust::TabAction { id, action } => {
+                const ACTIONS: &[&str] = &[
+                    "duplicate",
+                    "move_first",
+                    "move_last",
+                    "close_right",
+                    "close_others",
+                    "close_site",
+                    "close_duplicates",
+                    "close_group",
+                    "close_other_groups",
+                    "reload_group",
+                    "mute_group",
+                    "unmute_group",
+                    "sleep_others",
+                    "close_sleeping",
+                    "close_unpinned",
+                    "pin_all",
+                    "unpin_all",
+                    "sort_title",
+                    "sort_site",
+                    "reverse",
+                    "group_site",
+                ];
+                if !ACTIONS.contains(&action.as_str()) {
+                    log::warn!("Rejected unknown tab action");
+                    return;
+                }
+                let Some(context) = self.tab_manager.tabs.iter().find(|t| t.id == id) else {
+                    return;
+                };
+                let context_url = context.url.clone();
+                let context_group = context.group.clone();
+                let context_private = context.is_private;
+                let site = extract_origin(&context_url).map(|(_, host)| host);
+
+                match action.as_str() {
+                    "duplicate" => {
+                        let result = if context_private {
+                            self.create_private_tab(Some(context_url), true)
+                        } else {
+                            self.create_tab(Some(context_url), true)
+                        };
+                        if let Ok(new_id) = result {
+                            if let Some(new_tab) = self.tab_manager.get_mut(new_id) {
+                                new_tab.group = context_group;
+                            }
+                            if !context_private {
+                                self.session_dirty = true;
+                            }
+                        }
+                    }
+                    "move_first" | "move_last" => {
+                        if let Some(pos) = self.tab_manager.tabs.iter().position(|t| t.id == id) {
+                            let tab = self.tab_manager.tabs.remove(pos);
+                            if action == "move_first" {
+                                self.tab_manager.tabs.insert(0, tab);
+                            } else {
+                                self.tab_manager.tabs.push(tab);
+                            }
+                        }
+                    }
+                    "close_right" => {
+                        if let Some(pos) = self.tab_manager.tabs.iter().position(|t| t.id == id) {
+                            let ids: Vec<u32> = self.tab_manager.tabs[pos + 1..]
+                                .iter()
+                                .map(|t| t.id)
+                                .collect();
+                            for close_id in ids {
+                                self.close_tab_or_reopen(close_id);
+                            }
+                        }
+                    }
+                    "close_others" => {
+                        let ids: Vec<u32> = self
+                            .tab_manager
+                            .tabs
+                            .iter()
+                            .filter(|t| t.id != id)
+                            .map(|t| t.id)
+                            .collect();
+                        for close_id in ids {
+                            self.close_tab_or_reopen(close_id);
+                        }
+                    }
+                    "close_site" => {
+                        if let Some(site) = site.as_deref() {
+                            let ids: Vec<u32> = self
+                                .tab_manager
+                                .tabs
+                                .iter()
+                                .filter(|t| {
+                                    t.id != id
+                                        && t.is_private == context_private
+                                        && extract_origin(&t.url)
+                                            .is_some_and(|(_, host)| host == site)
+                                })
+                                .map(|t| t.id)
+                                .collect();
+                            for close_id in ids {
+                                self.close_tab_or_reopen(close_id);
+                            }
+                        }
+                    }
+                    "close_duplicates" => {
+                        let key = duplicate_url_key(&context_url);
+                        let ids: Vec<u32> = self
+                            .tab_manager
+                            .tabs
+                            .iter()
+                            .filter(|t| {
+                                t.id != id
+                                    && !t.is_private
+                                    && !context_private
+                                    && duplicate_url_key(&t.url) == key
+                            })
+                            .map(|t| t.id)
+                            .collect();
+                        for close_id in ids {
+                            self.close_tab_or_reopen(close_id);
+                        }
+                    }
+                    "close_group" | "close_other_groups" => {
+                        if let Some(group) = context_group.as_deref() {
+                            let ids: Vec<u32> = self
+                                .tab_manager
+                                .tabs
+                                .iter()
+                                .filter(|t| {
+                                    if action == "close_group" {
+                                        t.is_private == context_private
+                                            && t.group.as_deref() == Some(group)
+                                    } else {
+                                        t.is_private == context_private
+                                            && t.group.as_deref().is_some_and(|g| g != group)
+                                    }
+                                })
+                                .map(|t| t.id)
+                                .collect();
+                            for close_id in ids {
+                                self.close_tab_or_reopen(close_id);
+                            }
+                        }
+                    }
+                    "reload_group" => {
+                        if let Some(group) = context_group.as_deref() {
+                            for tab in self
+                                .tab_manager
+                                .tabs
+                                .iter()
+                                .filter(|t| {
+                                    t.is_private == context_private
+                                        && t.group.as_deref() == Some(group)
+                                })
+                            {
+                                if let Some(view) = tab.view.as_ref() {
+                                    let _ = view.evaluate_script("location.reload()");
+                                }
+                            }
+                        }
+                    }
+                    "mute_group" | "unmute_group" => {
+                        if let Some(group) = context_group.as_deref() {
+                            let muted = action == "mute_group";
+                            for tab in self
+                                .tab_manager
+                                .tabs
+                                .iter_mut()
+                                .filter(|t| {
+                                    t.is_private == context_private
+                                        && t.group.as_deref() == Some(group)
+                                })
+                            {
+                                tab.muted = muted;
+                                if let Some(view) = tab.view.as_ref() {
+                                    let _ = webview2_ext::set_muted(view, muted);
+                                }
+                            }
+                        }
+                    }
+                    "sleep_others" => {
+                        if self.tab_manager.switch_to(id) {
+                            self.wake_if_sleeping(id);
+                            self.tab_manager.previous_id = None;
+                            let ids: Vec<u32> = self
+                                .tab_manager
+                                .tabs
+                                .iter()
+                                .filter(|t| t.id != id)
+                                .map(|t| t.id)
+                                .collect();
+                            for sleep_id in ids {
+                                self.sleep_tab(sleep_id);
+                            }
+                        }
+                    }
+                    "close_sleeping" | "close_unpinned" => {
+                        let ids: Vec<u32> = self
+                            .tab_manager
+                            .tabs
+                            .iter()
+                            .filter(|t| {
+                                if action == "close_sleeping" {
+                                    t.state == TabState::Sleeping
+                                } else {
+                                    !t.pinned
+                                }
+                            })
+                            .map(|t| t.id)
+                            .collect();
+                        for close_id in ids {
+                            self.close_tab_or_reopen(close_id);
+                        }
+                    }
+                    "pin_all" | "unpin_all" => {
+                        let pin = action == "pin_all";
+                        for tab in &mut self.tab_manager.tabs {
+                            tab.pinned = pin;
+                            tab.no_sleep = pin || self.settings.is_sleep_whitelisted(&tab.url);
+                        }
+                    }
+                    "sort_title" => self
+                        .tab_manager
+                        .tabs
+                        .sort_by_cached_key(|tab| tab.title.to_lowercase()),
+                    "sort_site" => self.tab_manager.tabs.sort_by(|a, b| {
+                        extract_origin(&a.url)
+                            .map(|(_, h)| h)
+                            .unwrap_or_default()
+                            .cmp(&extract_origin(&b.url).map(|(_, h)| h).unwrap_or_default())
+                    }),
+                    "reverse" => self.tab_manager.tabs.reverse(),
+                    "group_site" => {
+                        for tab in &mut self.tab_manager.tabs {
+                            tab.group = extract_origin(&tab.url)
+                                .map(|(_, host)| host.chars().take(16).collect());
+                        }
+                    }
+                    _ => unreachable!(),
+                }
+                self.session_dirty = true;
+                self.tab_count
+                    .store(self.tab_manager.tabs.len(), Ordering::Relaxed);
+                self.sync_ui();
+            }
             UiToRust::ToggleFullscreen => {
                 let next = self.window.fullscreen().is_none();
                 if next {
@@ -1368,11 +1613,7 @@ impl App {
                                     .map(|t| t.url.clone())
                                     .collect();
                                 if storage::save_workspace(&ws_path, &n, urls) {
-                                    self.emit_status_toast(
-                                        "started",
-                                        &n,
-                                        "Workspace saved",
-                                    );
+                                    self.emit_status_toast("started", &n, "Workspace saved");
                                 }
                             }
                         }
@@ -1619,12 +1860,7 @@ impl App {
                         peak_total_pws_mb: 0.0,
                         peak_main_pws_mb: 0.0,
                     });
-                    let first_id = self
-                        .tab_manager
-                        .tabs
-                        .first()
-                        .map(|t| t.id)
-                        .unwrap_or(1);
+                    let first_id = self.tab_manager.tabs.first().map(|t| t.id).unwrap_or(1);
                     if let Ok(v) = self.build_tab_webview(first_id, url, true) {
                         if let Some(first) = self.tab_manager.tabs.first_mut() {
                             first.view = Some(v);
@@ -1731,7 +1967,24 @@ impl App {
         let pws = report.total_private_ws_mb;
         let pb = report.total_private_mb;
 
-        if pws > self.settings.hard_limit_mb || pb > self.settings.private_bytes_guard_mb {
+        // RAM Saver starts reclaiming earlier than the normal budget to avoid waiting
+        // for WebView2's working set to reach the hard stop.
+        let soft_limit = if self.settings.ram_saver_mode {
+            self.settings
+                .soft_limit_mb
+                .min(self.settings.budget_mb * 0.70)
+        } else {
+            self.settings.soft_limit_mb
+        };
+        let hard_limit = if self.settings.ram_saver_mode {
+            self.settings
+                .hard_limit_mb
+                .min(self.settings.budget_mb * 0.85)
+        } else {
+            self.settings.hard_limit_mb
+        };
+
+        if pws > hard_limit || pb > self.settings.private_bytes_guard_mb {
             let mut slept = 0usize;
             for _ in 0..2 {
                 if let Some(id) = self.oldest_sleep_candidate() {
@@ -1749,10 +2002,10 @@ impl App {
                 self.policy_cooldown = 1;
                 return false;
             }
-            return pws > self.settings.hard_limit_mb;
+            return pws > hard_limit;
         }
 
-        if pws > self.settings.soft_limit_mb {
+        if pws > soft_limit {
             if self.policy_cooldown == 0 {
                 if let Some(id) = self.oldest_demotable_live() {
                     self.log_policy(report, id, "suspend", "SOFT_LIMIT/PrivateWS");
@@ -1800,7 +2053,11 @@ impl App {
 
     fn run_idle_policy(&mut self) {
         let max_susp = self.settings.max_suspended;
-        let idle_secs = self.settings.idle_suspend_secs;
+        let idle_secs = if self.settings.ram_saver_mode {
+            self.settings.idle_suspend_secs.min(60)
+        } else {
+            self.settings.idle_suspend_secs
+        };
 
         let suspended_ids: Vec<u32> = self
             .tab_manager
@@ -2515,7 +2772,10 @@ impl App {
                             log::warn!("Failed to import extension from {}: {err}", src.display());
                         }
                     } else {
-                        log::warn!("Extension import rejected (missing manifest.json): {}", src.display());
+                        log::warn!(
+                            "Extension import rejected (missing manifest.json): {}",
+                            src.display()
+                        );
                     }
                 }
             }
@@ -3241,9 +3501,17 @@ function reset() {{
         if s.performance_mode { "checked" } else { "" },
         if s.adblock_enabled { "checked" } else { "" },
         if s.https_only { "checked" } else { "" },
-        if s.strip_tracking_params { "checked" } else { "" },
+        if s.strip_tracking_params {
+            "checked"
+        } else {
+            ""
+        },
         if s.clear_on_exit { "checked" } else { "" },
-        if s.update_check_enabled { "checked" } else { "" },
+        if s.update_check_enabled {
+            "checked"
+        } else {
+            ""
+        },
         s.download_connections,
         s.max_concurrent_downloads,
         s.download_speed_limit_kbps,
@@ -3476,11 +3744,30 @@ fn extract_origin(url: &str) -> Option<(String, String)> {
         ("http", lower.strip_prefix("http://")?)
     };
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let host_port = authority.rsplit_once('@').map(|(_, h)| h).unwrap_or(authority);
+    let host_port = authority
+        .rsplit_once('@')
+        .map(|(_, h)| h)
+        .unwrap_or(authority);
     if host_port.is_empty() {
         return None;
     }
     Some((scheme.to_string(), host_port.to_string()))
+}
+
+fn duplicate_url_key(url: &str) -> String {
+    let normalized_url = url.trim();
+    let Some((scheme, rest)) = normalized_url.split_once("://") else {
+        return normalized_url.to_string();
+    };
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..authority_end];
+    let suffix = &rest[authority_end..];
+    let normalized_authority = if let Some((userinfo, host)) = authority.rsplit_once('@') {
+        format!("{userinfo}@{}", host.to_ascii_lowercase())
+    } else {
+        authority.to_ascii_lowercase()
+    };
+    format!("{}://{normalized_authority}{suffix}", scheme.to_ascii_lowercase())
 }
 
 fn is_page_meta_url_trusted(sender_uri: &str, reported_url: &str) -> bool {
