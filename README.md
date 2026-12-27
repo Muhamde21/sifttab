@@ -25,7 +25,7 @@
 **SiftTab** is an open-source, ultra-light Windows web browser built with **Rust** (`wry` + `tao`) on top of **WebView2**, designed to keep memory usage under **500 MB** with 20 open tabs using 3-tier tab lifecycle management (`Live` / `Suspended` / `Sleeping`).
 
 <p align="center">
-  <img src="assets/sifttab-demo.gif" alt="SiftTab Demo — 20 Open Tabs Under 400 MB RAM" width="300" />
+  <img src="assets/sifttab-demo.gif?v=041" alt="SiftTab v0.4.1 Demo — 20 Open Tabs Under 420 MB RAM vs Chrome & Edge" width="280" />
 </p>
 
 ---
@@ -89,7 +89,7 @@ cargo build --release
 ## RAM Benchmarks & Proof
 
 <p align="center">
-  <img src="assets/ram-comparison.svg" alt="SiftTab vs Microsoft Edge 20-Tab RAM Comparison" width="100%" />
+  <img src="assets/ram-comparison.svg?v=041" alt="SiftTab vs Google Chrome vs Microsoft Edge 20-Tab RAM Comparison" width="100%" />
 </p>
 <p align="center">
   <img src="assets/ram-progression.svg" alt="SiftTab UI and Downloader RAM Proof" width="100%" />
