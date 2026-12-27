@@ -474,17 +474,11 @@ impl App {
                     }
                 });
                 window.addEventListener("load", sendMeta);
-                window.addEventListener("auxclick", (e) => {
-                    if (e.button !== 1) return;
-                    const a = e.target && e.target.closest ? e.target.closest("a[href]") : null;
-                    if (!a) return;
-                    const href = a.href || "";
-                    if ((href.startsWith("http://") || href.startsWith("https://")) && post) {
-                        e.preventDefault();
-                        try { post(JSON.stringify({ type: "open_bg_link", url: href })); } catch (_) {}
-                    }
-                }, true);
                 window.addEventListener("keydown", (e) => {
+                    const internalPage = location.protocol === "lite:" ||
+                        ((location.protocol === "http:" || location.protocol === "https:") &&
+                         location.hostname.toLowerCase().startsWith("lite."));
+                    if (!internalPage) return;
                     let action = null;
                     let num = null;
                     if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key >= "1" && e.key <= "9") {
@@ -524,6 +518,7 @@ impl App {
         } else {
             CHROME_HEIGHT + self.chrome_extra_h
         };
+        #[cfg_attr(not(windows), allow(unused_mut))]
         let mut builder = WebViewBuilder::with_web_context(&mut self.web_context)
             .with_bounds(content_rect_h(logical.width, logical.height, chrome_h))
             .with_incognito(is_private);
@@ -1117,6 +1112,19 @@ impl App {
                 if self.tab_manager.active_id != Some(tab_id) {
                     return;
                 }
+                let current_url = self
+                    .tab_manager
+                    .tabs
+                    .iter()
+                    .find(|tab| tab.id == tab_id)
+                    .map(|tab| tab.url.as_str())
+                    .unwrap_or("");
+                if !crate::ipc::is_trusted_shortcut_source(sender_uri, current_url) {
+                    log::warn!(
+                        "Blocked browser shortcut IPC from web content in tab {tab_id} ({sender_uri})"
+                    );
+                    return;
+                }
                 match action.as_str() {
                     "switch_num" => {
                         if let Some(n) = num {
@@ -1260,11 +1268,6 @@ impl App {
                     log::warn!(
                         "Blocked unauthorized save_settings IPC from tab {tab_id} ({sender_uri})"
                     );
-                }
-            }
-            PageToRust::OpenBgLink { url } => {
-                if crate::ipc::is_allowed_external_new_tab(&url) {
-                    let _ = self.create_tab(Some(url), false);
                 }
             }
             PageToRust::SettingsCommand { action, path } => {

@@ -1,6 +1,7 @@
 use std::fs;
 #[cfg(windows)]
 use std::fs::OpenOptions;
+#[cfg(windows)]
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -183,6 +184,39 @@ pub fn load_part_state(part_path: &Path) -> Result<PartState, String> {
     serde_json::from_str::<PartState>(&raw).map_err(|e| e.to_string())
 }
 
+/// Validates a persisted download target and returns its normalized path.
+/// Download state files are untrusted input because they live in Downloads and
+/// can be created by a remote server as an ordinary downloaded file.
+pub fn validate_target_path(downloads_dir: &Path, target_path: &Path) -> Option<PathBuf> {
+    if !target_path.is_absolute() {
+        return None;
+    }
+    let file_name = target_path.file_name()?;
+    let canonical_downloads = fs::canonicalize(downloads_dir).ok()?;
+    let canonical_parent = fs::canonicalize(target_path.parent()?).ok()?;
+    if canonical_parent != canonical_downloads {
+        return None;
+    }
+
+    // If a target already exists, reject symlinks or other redirections that
+    // resolve outside the Downloads directory.
+    match fs::symlink_metadata(target_path) {
+        Ok(metadata) => {
+            if metadata.file_type().is_symlink() {
+                return None;
+            }
+            let canonical_target = fs::canonicalize(target_path).ok()?;
+            if canonical_target.parent()? != canonical_downloads {
+                return None;
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return None,
+    }
+
+    Some(canonical_downloads.join(file_name))
+}
+
 /// Scans `<downloads_dir>/*.lite-part` on startup to recover interrupted downloads.
 pub fn load_incomplete_from_dir(downloads_dir: &Path) -> Vec<PartState> {
     let mut out = Vec::new();
@@ -193,6 +227,16 @@ pub fn load_incomplete_from_dir(downloads_dir: &Path) -> Vec<PartState> {
         let p = entry.path();
         if p.extension().and_then(|s| s.to_str()) == Some("lite-part") {
             if let Ok(mut st) = load_part_state(&p) {
+                let Some(safe_target) =
+                    validate_target_path(downloads_dir, Path::new(&st.target_path))
+                else {
+                    log::warn!(
+                        "Ignoring download state with unsafe target path: {}",
+                        p.display()
+                    );
+                    continue;
+                };
+                st.target_path = safe_target.to_string_lossy().into_owned();
                 if matches!(
                     st.status,
                     DownloadStatus::Downloading | DownloadStatus::Queued | DownloadStatus::Probing
@@ -378,6 +422,43 @@ mod tests {
             ..same
         };
         assert!(is_server_file_changed(&loaded, &changed));
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn recovery_rejects_targets_outside_downloads() {
+        let temp_dir = std::env::temp_dir().join("sifttab_test_unsafe_recovery");
+        let downloads_dir = temp_dir.join("Downloads");
+        let outside_target = temp_dir.join("canary.txt");
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&downloads_dir).unwrap();
+
+        let state = PartState {
+            id: 9,
+            url: String::from("https://example.com/file.bin"),
+            referrer: None,
+            mime_type: String::from("application/octet-stream"),
+            target_path: outside_target.to_string_lossy().into_owned(),
+            file_name: String::from("file.bin"),
+            total_size: None,
+            supports_range: false,
+            etag: None,
+            last_modified: None,
+            expected_sha256: None,
+            sha256_actual: None,
+            sha256_status: None,
+            status: DownloadStatus::Downloading,
+            error_message: None,
+            notice: None,
+            had_cookies_in_session: false,
+            segments: Vec::new(),
+            next_segment_id: 0,
+            created_at_unix: 0,
+            source_tab_id: None,
+        };
+        save_part_atomic(&part_file_path(&downloads_dir.join("forged.bin")), &state).unwrap();
+
+        assert!(load_incomplete_from_dir(&downloads_dir).is_empty());
         let _ = fs::remove_dir_all(&temp_dir);
     }
 }

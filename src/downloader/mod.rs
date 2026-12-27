@@ -18,8 +18,8 @@ use crate::app::UserEvent;
 use crate::downloader::segment::DEFAULT_CONNECTIONS;
 use crate::downloader::state::{
     compute_file_sha256, filename_from_url, is_server_file_changed, load_incomplete_from_dir,
-    part_file_path, resolve_safe_target_path, save_part_atomic, DownloadStatus, PartState,
-    ProbeMetadata,
+    part_file_path, resolve_safe_target_path, save_part_atomic, validate_target_path,
+    DownloadStatus, PartState, ProbeMetadata,
 };
 use crate::downloader::worker::{
     build_http_client, check_disk_space, probe_url, run_download_job, GlobalSpeedLimiter,
@@ -380,10 +380,22 @@ impl DownloadManager {
                     st.part.status,
                     DownloadStatus::Paused | DownloadStatus::Failed
                 ) {
-                    st.part.status = DownloadStatus::Queued;
-                    st.part.error_message = None;
-                    st.error = None;
-                    should_queue = true;
+                    if let Some(safe_target) =
+                        validate_target_path(&self.downloads_dir, Path::new(&st.part.target_path))
+                    {
+                        st.part.target_path = safe_target.to_string_lossy().into_owned();
+                        st.part.status = DownloadStatus::Queued;
+                        st.part.error_message = None;
+                        st.error = None;
+                        should_queue = true;
+                    } else {
+                        st.part.status = DownloadStatus::Failed;
+                        st.part.error_message = Some(String::from(
+                            "Blocked unsafe download target outside the Downloads folder.",
+                        ));
+                        st.error = st.part.error_message.clone();
+                        log::warn!("Blocked resume for download {id} with unsafe target path");
+                    }
                 }
             }
             if should_queue && !g.queue.contains(&id) {
@@ -408,16 +420,20 @@ impl DownloadManager {
                     ctrl.cancelled.store(true, Ordering::Relaxed);
                     ctrl.notify.notify_waiters();
                 } else {
-                    let tp = {
+                    let target = {
                         let st = g.items[idx]
                             .shared
                             .lock()
                             .unwrap_or_else(|e| e.into_inner());
-                        PathBuf::from(&st.part.target_path)
+                        validate_target_path(&self.downloads_dir, Path::new(&st.part.target_path))
                     };
-                    let _ = std::fs::remove_file(part_file_path(&tp));
-                    if tp.exists() {
-                        let _ = std::fs::remove_file(&tp);
+                    if let Some(tp) = target {
+                        let _ = std::fs::remove_file(part_file_path(&tp));
+                        if tp.exists() {
+                            let _ = std::fs::remove_file(&tp);
+                        }
+                    } else {
+                        log::warn!("Blocked cancel for download {id} with unsafe target path");
                     }
                     g.items.remove(idx);
                 }

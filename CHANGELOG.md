@@ -2,6 +2,14 @@
 
 All notable changes to **SiftTab** are documented here.
 
+## [0.4.8] - 2026-12-27
+### Security
+- **Untrusted download recovery state (`src/downloader/state.rs`, `src/downloader/mod.rs`):** validate recovered target paths against the canonical Downloads directory, reject symlink targets, and recheck paths before resume or cancel so a crafted `.lite-part` file cannot delete or overwrite another file.
+- **Page-to-browser IPC (`src/app.rs`, `src/ipc.rs`):** accept browser shortcut messages only from native accelerators or the matching internal `lite://` page, and remove the page-controlled background-tab IPC path.
+
+### Fixed
+- **Linux CI warnings (`src/downloader/state.rs`, `src/app.rs`):** cfg-gate the Windows-only `Write` import and mark the platform-conditional WebView builder mutability for non-Windows builds.
+
 ## [0.4.7] - 2026-12-27
 ### Improved
 - **True floating Downloads popup (`ui/dl_popup.html`, `src/app.rs`, `src/ipc.rs`, `ui/app.js`):** moved the Downloads dropdown into a dedicated lazy-loaded floating child WebView anchored directly under the Downloads button. Opening Downloads no longer pushes the webpage down or leaves an empty strip across the window, and uses 0 MB extra RAM when closed.

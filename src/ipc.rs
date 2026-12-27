@@ -108,9 +108,6 @@ pub enum PageToRust {
         #[serde(default = "default_lang")]
         ui_lang: String,
     },
-    OpenBgLink {
-        url: String,
-    },
     ResetSettings,
     DownloadCommand {
         action: String,
@@ -306,6 +303,22 @@ pub fn is_lite_page_origin(sender_uri: &str, page: &str) -> bool {
     false
 }
 
+/// Allows shortcut IPC only from a browser-native accelerator or from the
+/// matching internal lite page. The tab URL comes from Rust's navigation state;
+/// requiring both values prevents an external page from borrowing an internal
+/// page's authority while a tab is changing pages.
+pub fn is_trusted_shortcut_source(sender_uri: &str, tab_url: &str) -> bool {
+    if sender_uri == "lite://accel" {
+        return true;
+    }
+    let lower_tab_url = tab_url.trim().to_ascii_lowercase();
+    let Some(rest) = lower_tab_url.strip_prefix("lite://") else {
+        return false;
+    };
+    let page = rest.split(['/', '?', '#']).next().unwrap_or("");
+    !page.is_empty() && is_lite_page_origin(sender_uri, page)
+}
+
 /// Validates top-level navigation targets inside WebView2.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn is_safe_navigation_url(url: &str) -> bool {
@@ -468,6 +481,27 @@ mod tests {
         assert!(is_lite_page_origin("http://lite.workspaces", "workspaces"));
         assert!(!is_lite_page_origin("http://lite.settings.evil.com/", "settings"));
         assert!(!is_lite_page_origin("https://example.com/lite://settings", "settings"));
+    }
+
+    #[test]
+    fn browser_shortcuts_require_native_or_matching_lite_origin() {
+        assert!(is_trusted_shortcut_source("lite://accel", "https://example.com"));
+        assert!(is_trusted_shortcut_source(
+            "lite://settings",
+            "lite://settings"
+        ));
+        assert!(is_trusted_shortcut_source(
+            "http://lite.settings/",
+            "lite://settings"
+        ));
+        assert!(!is_trusted_shortcut_source(
+            "https://evil.example/",
+            "https://evil.example/"
+        ));
+        assert!(!is_trusted_shortcut_source(
+            "http://lite.downloads/",
+            "lite://settings"
+        ));
     }
 
     #[test]
