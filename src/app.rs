@@ -565,6 +565,9 @@ impl App {
                         render_about_html().into_bytes()
                     } else if uri.contains("stats") {
                         render_stats_html(c.open_tabs, c.last_pws, &c.settings).into_bytes()
+                    } else if uri.contains("workspaces") {
+                        render_workspaces_html(&resolve_data_root().join("workspaces.json"))
+                            .into_bytes()
                     } else if uri.contains("extensions") {
                         render_extensions_html(c.settings.extensions_enabled).into_bytes()
                     } else if uri.contains("reading-list") {
@@ -1306,6 +1309,60 @@ impl App {
                 } else {
                     log::warn!(
                         "Blocked unauthorized settings_command IPC from tab {tab_id} ({sender_uri})"
+                    );
+                }
+            }
+            PageToRust::WorkspaceCommand { action, name } => {
+                let is_ws_origin = sender_uri.starts_with("lite://workspaces")
+                    && self.tab_manager.active_id == Some(tab_id);
+                if is_ws_origin {
+                    let ws_path = resolve_data_root().join("workspaces.json");
+                    match action.as_str() {
+                        "save" => {
+                            if let Some(n) = name {
+                                let urls: Vec<String> = self
+                                    .tab_manager
+                                    .tabs
+                                    .iter()
+                                    .filter(|t| !t.is_private)
+                                    .map(|t| t.url.clone())
+                                    .collect();
+                                if storage::save_workspace(&ws_path, &n, urls) {
+                                    self.emit_download_toast(
+                                        "started",
+                                        &n,
+                                        "Workspace saved",
+                                    );
+                                }
+                            }
+                        }
+                        "open" => {
+                            if let Some(n) = name {
+                                if let Some(ws) = storage::load_workspaces(&ws_path)
+                                    .into_iter()
+                                    .find(|w| w.name.eq_ignore_ascii_case(n.trim()))
+                                {
+                                    for (i, url) in ws.urls.into_iter().enumerate() {
+                                        if let Ok(new_id) = self.create_tab(Some(url), i == 0) {
+                                            if i > 0 {
+                                                self.sleep_tab(new_id);
+                                            }
+                                        }
+                                    }
+                                    self.sync_ui();
+                                }
+                            }
+                        }
+                        "delete" => {
+                            if let Some(n) = name {
+                                let _ = storage::delete_workspace(&ws_path, &n);
+                            }
+                        }
+                        _ => {}
+                    }
+                } else {
+                    log::warn!(
+                        "Blocked unauthorized workspace_command IPC from tab {tab_id} ({sender_uri})"
                     );
                 }
             }
@@ -2912,7 +2969,7 @@ button{{padding:8px 16px;border:none;border-radius:6px;background:#12a594;color:
 button.sec{{background:#3d4048;color:#f2f4f8;}}
 </style></head><body>
 <h2>SiftTab Settings</h2>
-<div class='card'><b>Live Stats:</b> {open_tabs} open tabs | Private WS: {last_pws:.1} MB | <a href='lite://stats' style='color:#12a594;text-decoration:none;'>Stats</a> &middot; <a href='lite://reading-list' style='color:#12a594;text-decoration:none;'>Reading List</a> &middot; <a href='lite://extensions' style='color:#12a594;text-decoration:none;'>Extensions</a> &middot; <a href='lite://about' style='color:#12a594;text-decoration:none;'>About &amp; Licenses</a></div>
+<div class='card'><b>Live Stats:</b> {open_tabs} open tabs | Private WS: {last_pws:.1} MB | <a href='lite://workspaces' style='color:#12a594;text-decoration:none;'>Workspaces</a> &middot; <a href='lite://stats' style='color:#12a594;text-decoration:none;'>Stats</a> &middot; <a href='lite://reading-list' style='color:#12a594;text-decoration:none;'>Reading List</a> &middot; <a href='lite://extensions' style='color:#12a594;text-decoration:none;'>Extensions</a> &middot; <a href='lite://about' style='color:#12a594;text-decoration:none;'>About &amp; Licenses</a></div>
 <div class='card'>
   <h3>Memory &amp; Performance</h3>
   <label>Budget (MB) <input id='budget' type='number' value='{}'></label>
@@ -3068,6 +3125,45 @@ fn render_bookmarks_html(bookmarks: &[Bookmark]) -> String {
         <ul>{rows}</ul>\
         <script>function bm(action,path){{window.ipc.postMessage(JSON.stringify({{type:'bookmark_command',action,path:path||null}}));if(action==='import')setTimeout(()=>location.reload(),250);}}</script>\
         </body></html>"
+    )
+}
+
+fn render_workspaces_html(path: &Path) -> String {
+    let items = storage::load_workspaces(path);
+    let mut rows = String::new();
+    for w in &items {
+        let name_esc = escape_html(&w.name);
+        let name_js = serde_json::to_string(&w.name).unwrap_or_else(|_| "\"\"".into());
+        rows.push_str(&format!(
+            "<div class='card' style='display:flex;align-items:center;justify-content:space-between;gap:12px;'>\
+            <div><b>{name_esc}</b><div style='color:#8b9bb0;font-size:12px;margin-top:4px;'>{} saved tabs</div></div>\
+            <div style='display:flex;gap:8px;'>\
+            <button onclick='ws(\"open\",{name_js})'>Open</button>\
+            <button class='sec' onclick='ws(\"delete\",{name_js})'>Delete</button>\
+            </div></div>",
+            w.urls.len()
+        ));
+    }
+    if rows.is_empty() {
+        rows.push_str("<div class='card' style='color:#8b9bb0;'>No saved workspaces yet. Save your current open tabs above!</div>");
+    }
+    format!(
+        "<!DOCTYPE html><html><head><meta charset='utf-8'><title>SiftTab Workspaces</title>\
+        <style>body{{margin:0;padding:32px;background:#0e1419;color:#e6edf3;font:14px system-ui,Segoe UI,sans-serif;}}\
+        .card{{max-width:700px;background:#141b22;border:1px solid #263540;border-radius:10px;padding:16px;margin-bottom:12px;}}\
+        input{{background:#0e1419;color:#e6edf3;border:1px solid #263540;border-radius:6px;padding:8px 12px;font-size:14px;width:260px;}}\
+        button{{background:#12a594;color:#051314;border:none;border-radius:6px;padding:8px 14px;font-weight:700;cursor:pointer;}}\
+        button.sec{{background:#1f2a33;color:#e6edf3;border:1px solid #263540;}}</style></head><body>\
+        <h2>SiftTab Workspaces</h2>\
+        <p style='color:#8b9bb0;margin:6px 0 18px;'>Save groups of open tabs. Restored background tabs open <b>sleeping</b> to keep RAM minimal.</p>\
+        <div class='card' style='display:flex;gap:10px;align-items:center;'>\
+        <input id='ws_name' placeholder='Workspace name (e.g. Dev, Study)' maxlength='32' />\
+        <button onclick='saveWs()'>Save Open Tabs</button></div>\
+        {rows}\
+        <script>\
+        function ws(action,name){{window.ipc.postMessage(JSON.stringify({{type:'workspace_command',action:action,name:name}}));if(action!=='open')setTimeout(()=>location.reload(),200);}}\
+        function saveWs(){{var n=document.getElementById('ws_name').value.trim();if(n)ws('save',n);}}\
+        </script></body></html>"
     )
 }
 

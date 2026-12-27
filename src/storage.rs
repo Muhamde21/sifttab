@@ -323,6 +323,72 @@ pub fn suggest_local(
     out
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Workspace {
+    pub name: String,
+    pub urls: Vec<String>,
+    pub saved_at: u64,
+}
+
+pub fn load_workspaces(path: &Path) -> Vec<Workspace> {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_workspace(path: &Path, name: &str, urls: Vec<String>) -> bool {
+    let clean_name: String = name.trim().chars().take(32).collect();
+    if clean_name.is_empty() {
+        return false;
+    }
+    let clean_urls: Vec<String> = urls
+        .into_iter()
+        .map(|u| sanitize_history_url(&u))
+        .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+        .take(30)
+        .collect();
+    if clean_urls.is_empty() {
+        return false;
+    }
+    let mut list = load_workspaces(path);
+    let saved_at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if let Some(existing) = list
+        .iter_mut()
+        .find(|w| w.name.eq_ignore_ascii_case(&clean_name))
+    {
+        existing.urls = clean_urls;
+        existing.saved_at = saved_at;
+    } else {
+        list.push(Workspace {
+            name: clean_name,
+            urls: clean_urls,
+            saved_at,
+        });
+        if list.len() > 20 {
+            list.remove(0);
+        }
+    }
+    save_json(path, &list);
+    true
+}
+
+pub fn delete_workspace(path: &Path, name: &str) -> bool {
+    let target = name.trim();
+    let mut list = load_workspaces(path);
+    let before = list.len();
+    list.retain(|w| !w.name.eq_ignore_ascii_case(target));
+    if list.len() != before {
+        save_json(path, &list);
+        true
+    } else {
+        false
+    }
+}
+
 fn save_json<T: Serialize>(path: &Path, data: &T) {
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
@@ -371,6 +437,31 @@ mod tests {
         assert_eq!(imported.len(), 1);
         assert_eq!(imported[0].url, "https://docs.rs");
         assert_eq!(imported[0].title, "Docs.rs");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn workspaces_save_load_delete_roundtrip() {
+        let dir = std::env::temp_dir().join("lite_workspaces_test");
+        let _ = fs::remove_dir_all(&dir);
+        let ws_path = dir.join("workspaces.json");
+
+        assert!(save_workspace(
+            &ws_path,
+            "Dev",
+            vec![
+                "https://github.com/Muhamde21/sifttab".into(),
+                "lite://settings".into(),
+                "javascript:alert(1)".into(),
+            ]
+        ));
+        let loaded = load_workspaces(&ws_path);
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].name, "Dev");
+        assert_eq!(loaded[0].urls.len(), 1);
+        assert!(delete_workspace(&ws_path, "dev"));
+        assert!(load_workspaces(&ws_path).is_empty());
 
         let _ = fs::remove_dir_all(&dir);
     }

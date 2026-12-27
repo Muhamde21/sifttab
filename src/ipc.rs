@@ -126,6 +126,10 @@ pub enum PageToRust {
         action: String,
         path: Option<String>,
     },
+    WorkspaceCommand {
+        action: String,
+        name: Option<String>,
+    },
 }
 
 /// State sync payload sent from Rust to the top chrome UI WebView.
