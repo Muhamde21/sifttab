@@ -19,6 +19,7 @@ pub enum UiToRust {
     ToggleReadingList,
     OpenDownloads,
     RequestDownloadsPopup,
+    CloseDownloadsPopup,
     OpenDownloadFile { id: u64 },
     OpenDownloadFolder { id: u64 },
     OpenDownloadsFolder,
@@ -169,10 +170,6 @@ pub enum RustToUi {
         kind: String,
         file_name: String,
         message: String,
-    },
-    DownloadsPopup {
-        items: Vec<crate::downloader::DownloadItemView>,
-        auto_open: bool,
     },
     UpdateAvailable {
         version: String,

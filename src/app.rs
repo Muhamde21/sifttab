@@ -152,6 +152,8 @@ pub struct App {
     pub bench_dl: Option<BenchDownloadState>,
     pub chrome_extra_h: u32,
     pub zen_mode: bool,
+    pub dl_popup_view: Option<WebView>,
+    pub dl_popup_height: u32,
 }
 
 impl App {
@@ -322,6 +324,8 @@ impl App {
             bench_dl: None,
             chrome_extra_h: 0,
             zen_mode: false,
+            dl_popup_view: None,
+            dl_popup_height: 220,
         };
 
         if !app.restore_session() {
@@ -782,7 +786,10 @@ impl App {
                 let _ = self.create_tab(Some(String::from("lite://downloads")), true);
             }
             UiToRust::RequestDownloadsPopup => {
-                self.emit_downloads_popup(false);
+                self.toggle_or_open_dl_popup(true);
+            }
+            UiToRust::CloseDownloadsPopup => {
+                self.close_dl_popup();
             }
             UiToRust::OpenDownloadFile { id } => {
                 let _ = self.download_manager.open_file(id);
@@ -2281,19 +2288,99 @@ impl App {
         }
     }
 
-    fn emit_downloads_popup(&self, auto_open: bool) {
-        let mut items = self.download_manager.list_views();
-        items.reverse();
-        items.truncate(10);
-        let msg = RustToUi::DownloadsPopup { items, auto_open };
-        if let Ok(payload) = serde_json::to_string(&msg) {
-            let _ = self
-                .chrome_view
-                .evaluate_script(&format!("window.__onRustMessage({payload});"));
+    fn dl_popup_rect(&self, popup_h: u32) -> Rect {
+        let logical = self
+            .window
+            .inner_size()
+            .to_logical::<u32>(self.window.scale_factor());
+        let base_chrome = if self.zen_mode {
+            0
+        } else {
+            CHROME_HEIGHT + self.chrome_extra_h
+        };
+        let w = 332u32.min(logical.width.saturating_sub(16).max(200));
+        let h = popup_h.clamp(110, 330);
+        let x = if self.settings.ui_lang == "ar" {
+            12
+        } else {
+            logical.width.saturating_sub(w + 12)
+        };
+        Rect {
+            position: Position::Logical(WryPos::new(x as f64, (base_chrome + 2) as f64)),
+            size: Size::Logical(WrySize::new(w as f64, h as f64)),
         }
     }
 
-    fn emit_toast(&self, kind: &str, file_name: &str, message: &str, open_downloads_popup: bool) {
+    fn close_dl_popup(&mut self) {
+        self.dl_popup_view = None;
+    }
+
+    fn push_dl_popup_data(&mut self) {
+        let mut items = self.download_manager.list_views();
+        items.reverse();
+        items.truncate(10);
+        let desired_h = if items.is_empty() {
+            110
+        } else {
+            (46 + items.len() as u32 * 56).clamp(110, 330)
+        };
+        self.dl_popup_height = desired_h;
+        let theme = if self.dark_mode { "dark" } else { "light" };
+        let dir = if self.settings.ui_lang == "ar" {
+            "rtl"
+        } else {
+            "ltr"
+        };
+        let payload = serde_json::json!({
+            "theme": theme,
+            "dir": dir,
+            "items": items,
+        });
+        if let Some(view) = &self.dl_popup_view {
+            let _ = view.set_bounds(self.dl_popup_rect(desired_h));
+            if let Ok(json) = serde_json::to_string(&payload) {
+                let _ = view.evaluate_script(&format!(
+                    "window.__onRustPopup && window.__onRustPopup({json});"
+                ));
+            }
+        }
+    }
+
+    fn toggle_or_open_dl_popup(&mut self, toggle: bool) {
+        if toggle && self.dl_popup_view.is_some() {
+            self.close_dl_popup();
+            return;
+        }
+        if self.dl_popup_view.is_none() {
+            let proxy = self.proxy.clone();
+            let rect = self.dl_popup_rect(self.dl_popup_height);
+            let html = include_str!("../ui/dl_popup.html");
+            let builder = WebViewBuilder::new()
+                .with_bounds(rect)
+                .with_background_color(webview2_ext::theme_background_rgba(self.dark_mode))
+                .with_html(html)
+                .with_ipc_handler(move |req| {
+                    if let Ok(msg) = serde_json::from_str::<UiToRust>(req.body()) {
+                        let _ = proxy.send_event(UserEvent::UiMessage(msg));
+                    }
+                });
+            if let Ok(view) = builder.build_as_child(&self.window) {
+                webview2_ext::set_default_background(&view, self.dark_mode);
+                self.dl_popup_view = Some(view);
+            }
+        }
+        self.push_dl_popup_data();
+    }
+
+    fn emit_downloads_popup(&mut self, auto_open: bool) {
+        if auto_open {
+            self.toggle_or_open_dl_popup(false);
+        } else if self.dl_popup_view.is_some() {
+            self.push_dl_popup_data();
+        }
+    }
+
+    fn emit_toast(&self, kind: &str, file_name: &str, message: &str) {
         let msg = RustToUi::DownloadToast {
             kind: kind.to_string(),
             file_name: file_name.to_string(),
@@ -2304,17 +2391,17 @@ impl App {
                 .chrome_view
                 .evaluate_script(&format!("window.__onRustMessage({payload});"));
         }
-        if open_downloads_popup && (kind == "started" || kind == "blocked" || kind == "threat") {
+    }
+
+    fn emit_download_toast(&mut self, kind: &str, file_name: &str, message: &str) {
+        self.emit_toast(kind, file_name, message);
+        if kind == "started" || kind == "blocked" || kind == "threat" {
             self.emit_downloads_popup(true);
         }
     }
 
-    fn emit_download_toast(&self, kind: &str, file_name: &str, message: &str) {
-        self.emit_toast(kind, file_name, message, true);
-    }
-
     fn emit_status_toast(&self, kind: &str, title: &str, message: &str) {
-        self.emit_toast(kind, title, message, false);
+        self.emit_toast(kind, title, message);
     }
 
     fn panic_trim_background_tabs(&mut self) {
@@ -2764,6 +2851,9 @@ impl App {
             if let Some(view) = &tab.view {
                 let _ = view.set_bounds(content);
             }
+        }
+        if let Some(popup) = &self.dl_popup_view {
+            let _ = popup.set_bounds(self.dl_popup_rect(self.dl_popup_height));
         }
     }
 

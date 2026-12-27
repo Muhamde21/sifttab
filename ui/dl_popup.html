@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Downloads</title>
+  <style>
+    :root {
+      --bg: #14161a;
+      --surface: #1e2024;
+      --fg: #f2f4f8;
+      --muted: #9aa0ab;
+      --border: #30343c;
+      --accent: #12a594;
+      --danger: #e5484d;
+    }
+    html[data-theme="light"] {
+      --bg: #f3f5f8;
+      --surface: #ffffff;
+      --fg: #181b20;
+      --muted: #5a6270;
+      --border: #d5dbe4;
+      --accent: #0f8f80;
+      --danger: #c62828;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--surface);
+      color: var(--fg);
+      font-family: system-ui, "Segoe UI", sans-serif;
+    }
+    .dlp {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100%;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+      background: var(--surface);
+    }
+    .dlp-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .dlp-title { font-size: 13px; font-weight: 700; }
+    .dlp-actions { display: flex; align-items: center; gap: 6px; }
+    .dlp-icon {
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--fg);
+      cursor: pointer;
+      border-radius: 5px;
+      padding: 2px 6px;
+      font-size: 12px;
+    }
+    .dlp-icon:hover { background: var(--bg); border-color: var(--border); }
+    .dlp-link {
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--accent);
+      cursor: pointer;
+      border-radius: 5px;
+      padding: 2px 8px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .dlp-link:hover { background: var(--bg); }
+    .dlp-list { overflow-y: auto; flex: 1; padding: 4px 0; }
+    .dlp-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 8px 12px;
+      border-bottom: 1px solid rgba(127, 127, 127, 0.1);
+    }
+    .dlp-item:last-child { border-bottom: none; }
+    .dlp-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--accent);
+      margin-top: 4px;
+      flex-shrink: 0;
+    }
+    .dlp-dot.bad { background: var(--danger); }
+    .dlp-body { flex: 1; min-width: 0; }
+    .dlp-name {
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .dlp-name.strike { text-decoration: line-through; color: var(--muted); }
+    .dlp-meta {
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 2px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .dlp-open {
+      color: var(--accent);
+      background: none;
+      border: none;
+      padding: 0;
+      font-size: 11px;
+      cursor: pointer;
+      text-decoration: underline;
+    }
+    .dlp-bar {
+      height: 3px;
+      background: var(--bg);
+      border-radius: 2px;
+      overflow: hidden;
+      margin-top: 5px;
+    }
+    .dlp-fill { height: 100%; background: var(--accent); }
+    .dlp-empty {
+      padding: 20px 12px;
+      text-align: center;
+      font-size: 12px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <div class="dlp">
+    <div class="dlp-head">
+      <span class="dlp-title">Downloads</span>
+      <div class="dlp-actions">
+        <button type="button" id="dlp-folder" class="dlp-icon" title="Open Downloads folder">📁</button>
+        <button type="button" id="dlp-all" class="dlp-link" title="Open full Downloads page (Ctrl+J)">All</button>
+        <button type="button" id="dlp-close" class="dlp-icon" title="Close (Esc)">&times;</button>
+      </div>
+    </div>
+    <div id="dlp-list" class="dlp-list"></div>
+  </div>
+  <script>
+    (function () {
+      const list = document.getElementById("dlp-list");
+      function send(msg) {
+        if (window.ipc && window.ipc.postMessage) {
+          window.ipc.postMessage(JSON.stringify(msg));
+        }
+      }
+      function fmtBytes(b) {
+        if (!b || b <= 0) return "0 B";
+        if (b < 1024) return b + " B";
+        if (b < 1048576) return (b / 1024).toFixed(1) + " KB";
+        if (b < 1073741824) return (b / 1048576).toFixed(1) + " MB";
+        return (b / 1073741824).toFixed(2) + " GB";
+      }
+      document.getElementById("dlp-close").addEventListener("click", () => send({ type: "close_downloads_popup" }));
+      document.getElementById("dlp-folder").addEventListener("click", () => {
+        send({ type: "open_downloads_folder" });
+        send({ type: "close_downloads_popup" });
+      });
+      document.getElementById("dlp-all").addEventListener("click", () => {
+        send({ type: "open_downloads" });
+        send({ type: "close_downloads_popup" });
+      });
+      window.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") send({ type: "close_downloads_popup" });
+      });
+
+      window.__onRustPopup = function (msg) {
+        if (msg.theme) {
+          document.documentElement.dataset.theme = msg.theme;
+        }
+        if (msg.dir) {
+          document.documentElement.dir = msg.dir;
+        }
+        if (!Array.isArray(msg.items)) return;
+        list.innerHTML = "";
+        if (msg.items.length === 0) {
+          const empty = document.createElement("div");
+          empty.className = "dlp-empty";
+          empty.textContent = "No downloads yet";
+          list.appendChild(empty);
+          return;
+        }
+        for (const it of msg.items) {
+          const st = String(it.status || "").toLowerCase();
+          const bad = st === "blocked" || st === "failed" || st === "cancelled" || st === "removed";
+          const done = st === "completed" || st === "done";
+          const row = document.createElement("div");
+          row.className = "dlp-item";
+
+          const dot = document.createElement("span");
+          dot.className = "dlp-dot" + (bad ? " bad" : "");
+          row.appendChild(dot);
+
+          const body = document.createElement("div");
+          body.className = "dlp-body";
+
+          const name = document.createElement("div");
+          name.className = "dlp-name" + (bad ? " strike" : "");
+          name.textContent = it.file_name || "download";
+          name.title = it.file_name || "";
+          body.appendChild(name);
+
+          const meta = document.createElement("div");
+          meta.className = "dlp-meta";
+          const label = document.createElement("span");
+          if (done) {
+            label.textContent = fmtBytes(it.downloaded_bytes || it.total_bytes || 0);
+          } else if (bad) {
+            label.textContent = it.error || st;
+          } else {
+            const pct = it.total_bytes > 0
+              ? Math.min(100, Math.round((it.downloaded_bytes / it.total_bytes) * 100)) + "%"
+              : fmtBytes(it.downloaded_bytes || 0);
+            const spd = it.speed_bps > 0 ? " · " + fmtBytes(it.speed_bps) + "/s" : "";
+            label.textContent = pct + spd;
+          }
+          meta.appendChild(label);
+
+          if (done) {
+            const openBtn = document.createElement("button");
+            openBtn.type = "button";
+            openBtn.className = "dlp-open";
+            openBtn.textContent = "Open file";
+            openBtn.addEventListener("click", () => {
+              send({ type: "open_download_file", id: it.id });
+              send({ type: "close_downloads_popup" });
+            });
+            meta.appendChild(openBtn);
+
+            const dirBtn = document.createElement("button");
+            dirBtn.type = "button";
+            dirBtn.className = "dlp-open";
+            dirBtn.textContent = "Folder";
+            dirBtn.addEventListener("click", () => {
+              send({ type: "open_download_folder", id: it.id });
+              send({ type: "close_downloads_popup" });
+            });
+            meta.appendChild(dirBtn);
+          }
+          body.appendChild(meta);
+
+          if (!done && !bad && it.total_bytes > 0) {
+            const bar = document.createElement("div");
+            bar.className = "dlp-bar";
+            const fill = document.createElement("div");
+            fill.className = "dlp-fill";
+            fill.style.width = Math.min(100, Math.round((it.downloaded_bytes / it.total_bytes) * 100)) + "%";
+            bar.appendChild(fill);
+            body.appendChild(bar);
+          }
+
+          row.appendChild(body);
+          list.appendChild(row);
+        }
+      };
+    })();
+  </script>
+</body>
+</html>

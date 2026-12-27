@@ -113,9 +113,11 @@
 
   function closeDownloadsPopup() {
     if (dlPollTimer) { clearTimeout(dlPollTimer); dlPollTimer = null; }
-    if (!dlPopup || dlPopup.hidden) return;
-    dlPopup.hidden = true;
-    syncChromeHeightOuter();
+    if (dlPopup && !dlPopup.hidden) {
+      dlPopup.hidden = true;
+      syncChromeHeightOuter();
+    }
+    send({ type: "close_downloads_popup" });
   }
   if (dlpClose) dlpClose.addEventListener("click", closeDownloadsPopup);
   if (dlpFolder) dlpFolder.addEventListener("click", () => { send({ type: "open_downloads_folder" }); });
@@ -176,7 +178,6 @@
   });
   window.addEventListener("blur", () => {
     hideCtxMenu();
-    closeDownloadsPopup();
   });
   window.addEventListener("keydown", (e) => { if (e.key === "Escape") { hideCtxMenu(); closeDownloadsPopup(); } });
 
@@ -575,13 +576,7 @@
       permBar.hidden = false;
       syncChromeHeightOuter();
     } else if (msg.type === "downloads_popup") {
-      if (dlPopup) {
-        if (msg.auto_open) dlPopup.hidden = false;
-        if (!dlPopup.hidden) {
-          renderDownloadsPopup(msg.items || []);
-          syncChromeHeightOuter();
-        }
-      }
+      // Handled by the dedicated floating overlay WebView in Rust so the page is never pushed down.
     } else if (msg.type === "download_toast") {
       dlToastTitle.textContent = msg.file_name || "Download";
       dlToastMsg.textContent = msg.message || "";
@@ -630,9 +625,6 @@
     if (dlPopup) dlPopup.style.top = (82 + barsHeight) + "px";
     if (suggestionsEl) suggestionsEl.style.top = (78 + barsHeight) + "px";
     let overlayH = 0;
-    if (dlPopup && !dlPopup.hidden) {
-      overlayH = Math.max(overlayH, Math.min(350, (dlPopup.offsetHeight || 220) + 14));
-    }
     if (suggestionsEl && !suggestionsEl.hidden) {
       overlayH = Math.max(overlayH, suggestionsEl.offsetHeight || 0);
     }
@@ -693,14 +685,7 @@
   adblockBadge.addEventListener("click", () => send({ type: "toggle_whitelist" }));
   starBtn.addEventListener("click", () => send({ type: "toggle_bookmark" }));
   downloadsBtn.addEventListener("click", () => {
-    if (dlPopup) {
-      dlPopup.hidden = !dlPopup.hidden;
-      if (!dlPopup.hidden) send({ type: "request_downloads_popup" });
-      else if (dlPollTimer) { clearTimeout(dlPollTimer); dlPollTimer = null; }
-      syncChromeHeightOuter();
-    } else {
-      send({ type: "new_tab", url: "lite://downloads" });
-    }
+    send({ type: "request_downloads_popup" });
   });
   settingsBtn.addEventListener("click", () => send({ type: "new_tab", url: "lite://settings" }));
   addressInput.addEventListener("input", () => send({ type: "address_query", query: addressInput.value }));

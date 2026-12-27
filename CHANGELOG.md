@@ -2,6 +2,10 @@
 
 All notable changes to **SiftTab** are documented here.
 
+## [0.4.7] - 2026-12-27
+### Improved
+- **True floating Downloads popup (`ui/dl_popup.html`, `src/app.rs`, `src/ipc.rs`, `ui/app.js`):** moved the Downloads dropdown into a dedicated lazy-loaded floating child WebView anchored directly under the Downloads button. Opening Downloads no longer pushes the webpage down or leaves an empty strip across the window, and uses 0 MB extra RAM when closed.
+
 ## [0.4.6] - 2026-12-27
 ### Fixed
 - **Settings dropdown contrast (`lite://settings`):** added `color-scheme: dark` and explicit dark `select option` styling so `UI Language` and `Search Engine` stay readable on Linux GTK/WebKitGTK and Windows.
