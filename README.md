@@ -22,25 +22,25 @@
   <a href="docs/i18n/README.tr.md">Türkçe</a>
 </p>
 
-**SiftTab** is an open-source, ultra-light Windows web browser built with **Rust** (`wry` + `tao`) on top of **WebView2**, designed to keep memory usage under **500 MB** with 20 open tabs using 3-tier tab lifecycle management (`Live` / `Suspended` / `Sleeping`).
+**SiftTab** is an open-source web browser built with **Rust** (`wry` + `tao`) on top of **WebView2** (Windows) and **WebKitGTK** (Linux). It puts background tabs to sleep so 20 open tabs stay under **500 MB** of private RAM on Windows.
 
-> **Transparency note:** SiftTab is an independent project directed, tested, and maintained by me, built with heavy help from AI coding tools. It uses Microsoft WebView2 (Windows) and WebKitGTK (Linux) rather than a custom browser engine.
+> **Disclosure:** SiftTab is an independent project directed, tested, and maintained by me, built with heavy help from AI coding tools. It uses system webviews (WebView2 on Windows, WebKitGTK on Linux) instead of a custom browser engine.
 
 <p align="center">
-  <img src="assets/sifttab-demo.gif?v=042" alt="SiftTab Quick Tour — 20 Open Tabs Under 420 MB RAM vs Chrome & Edge" width="100%" />
+  <img src="assets/sifttab-demo.gif?v=042" alt="SiftTab 20-tab demo" width="100%" />
 </p>
 
 ---
 
-## Key Features
+## Features
 
-- **3-Tier RAM Management:** `Live` / `Suspended` (`TrySuspend`) / `Sleeping` (drops the WebView completely), plus a one-click **Free RAM Now** button (`Panic Trim`) and `Private Working Set` monitoring.
-- **Built-in Adblock:** `adblock-rust` with **EasyList** & **EasyPrivacy** filter lists and per-site whitelist.
-- **Segmented Parallel Downloader (`Ctrl+J` / `lite://downloads`):** 4–8 parallel connections, atomic `.lite-part` resume, optional `SHA-256` verification, and a bottom-corner notification toast.
-- **Dual Download Security:** Pre-download static guard (blocks unsafe schemes, disguised double extensions like `.pdf.exe`, dangerous script types, and `BiDi/RTL` spoofing before writing any bytes) + **Windows Defender (`MpCmdRun.exe`)** post-download scan that deletes detected threats immediately.
-- **Daily Privacy & Security:** Private/InPrivate tabs (`Ctrl+Shift+N`), `PermissionRequested` prompt bar, `HTTPS-Only` upgrade, tracking-parameter stripping (`utm_*`, `fbclid`, `gclid`), and strict `CSP`.
-- **Lightweight Productivity:** Quick Switcher (`Ctrl+K`), native `Print to PDF`, Reading List (`lite://reading-list`), lightweight Reader Mode (`lite://reader`), unpacked Chromium/Edge extension loader (`lite://extensions`), and pinned tabs.
-- **Quiet Update Notifier:** Checks GitHub Releases once on startup (no user data/cookies sent) with a calm, dismissible corner pill.
+- **3-Tier Tab Lifecycle:** `Live`, `Suspended` (`TrySuspend`), and `Sleeping` (drops the WebView completely), plus a **Free RAM Now** button and `Private Working Set` monitoring.
+- **Built-in Adblock:** `adblock-rust` with **EasyList** and **EasyPrivacy** filter lists and a per-site whitelist (Windows; Linux hook pending).
+- **Parallel Downloader (`Ctrl+J` / `lite://downloads`):** 4 to 8 connections, `.lite-part` resume, optional `SHA-256` verification, and a floating popup under the toolbar button.
+- **Download Checks:** Blocks unsafe schemes, double extensions like `.pdf.exe`, dangerous script types, and `BiDi/RTL` spoofed names before writing bytes, then scans completed files with **Windows Defender (`MpCmdRun.exe`)** on Windows.
+- **Privacy & Security:** Private tabs (`Ctrl+Shift+N`), permission prompt bar, `HTTPS-Only` upgrade (skips `localhost` and private LAN/router IPs), tracking-parameter stripping (`utm_*`, `fbclid`, `gclid`), and CSP headers.
+- **Daily Tools:** 20 tab context-menu actions (duplicate, move, close right/others/site/duplicates, group actions, sort, reverse), Workspaces (`lite://workspaces`), Reading List (`lite://reading-list`), Reader Mode (`lite://reader`), Quick Switcher (`Ctrl+K`), `Print to PDF` (Windows), unpacked Chromium/Edge extensions (`lite://extensions`), and pinned tabs.
+- **Update Check:** One anonymous request to GitHub Releases on startup (can be disabled in Settings) with a dismissible notice.
 
 ---
 
@@ -88,18 +88,18 @@ cargo build --release
 .\target\release\sifttab.exe
 ```
 
-## RAM Benchmarks & Proof
+## RAM Benchmark
 
 <p align="center">
   <img src="assets/ram-comparison.svg?v=041" alt="SiftTab vs Google Chrome vs Microsoft Edge 20-Tab RAM Comparison" width="100%" />
 </p>
 <p align="center">
-  <img src="assets/ram-progression.svg" alt="SiftTab UI and Downloader RAM Proof" width="100%" />
+  <img src="assets/ram-progression.svg" alt="SiftTab UI and Downloader RAM Measurements" width="100%" />
 </p>
 
-Full measured tables & reports: [English](docs/edge_comparison_and_progress_en.md) · [العربية](docs/edge_comparison_and_progress_ar.md)
+Full tables and reports: [English](docs/edge_comparison_and_progress_en.md) · [العربية](docs/edge_comparison_and_progress_ar.md)
 
-### 20-Tab RAM Benchmark (Live Head-to-Head)
+### 20-Tab RAM Benchmark (Windows)
 
 | Browser | Processes | Private WS (Task Manager) | Private Bytes | Working Set |
 |---|---:|---:|---:|---:|
@@ -187,7 +187,7 @@ See also: [docs/linux-install.md](docs/linux-install.md)
 
 - **Independence & Trademarks:** SiftTab is an independent project and is **not** affiliated with, sponsored by, or endorsed by **Microsoft** or **DuckDuckGo**. All names and trademarks belong to their respective owners.
 - **DuckDuckGo:** Default search provider (referenced in text only; no logo used). Results come from [DuckDuckGo](https://duckduckgo.com/).
-- **Microsoft Edge WebView2 Runtime:** Lite uses Microsoft's WebView2 Runtime at runtime and does **not** bundle it in this repository. Official redistribution guide: [learn.microsoft.com/.../webview2/how-to/distribute](https://learn.microsoft.com/en-us/microsoft-edge/webview2/how-to/distribute) · Privacy docs: [data-and-privacy](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/data-and-privacy) · Download & license terms: [developer.microsoft.com/microsoft-edge/webview2](https://developer.microsoft.com/microsoft-edge/webview2/).
+- **Microsoft Edge WebView2 Runtime:** SiftTab uses Microsoft's WebView2 Runtime at runtime and does **not** bundle it in this repository. Official redistribution guide: [learn.microsoft.com/.../webview2/how-to/distribute](https://learn.microsoft.com/en-us/microsoft-edge/webview2/how-to/distribute) · Privacy docs: [data-and-privacy](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/data-and-privacy) · Download & license terms: [developer.microsoft.com/microsoft-edge/webview2](https://developer.microsoft.com/microsoft-edge/webview2/).
 - **Filter Lists (EasyList & EasyPrivacy):** Authored by **The EasyList authors** ([easylist.to](https://easylist.to/)), dual-licensed under `GPL-3.0-or-later` or `CC BY-SA 3.0`, loaded unmodified.
 - **Craft Anything:** Engine dual-licensed under `MIT` or `Apache-2.0` (ArtCraft branding is excluded and not used).
 - **Third-Party Libraries:** See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) or open `lite://about` inside the browser.
