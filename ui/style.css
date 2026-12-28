@@ -88,7 +88,14 @@ html, body {
 }
 
 .tab.sleeping {
-  opacity: 0.56;
+  opacity: 0.72;
+}
+
+.icon-btn:focus-visible,
+.pill-badge:focus-visible,
+.tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .tab.drag-over {

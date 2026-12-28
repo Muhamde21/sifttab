@@ -21,6 +21,7 @@ use crate::ipc::{
     normalize_address_input, normalize_address_input_with_engine, PageToRust, RustToUi, UiToRust,
 };
 use crate::memory_monitor::{self, MemoryReport};
+use crate::pages;
 use crate::session::{self, SavedSession, SavedTab, SESSION_VERSION};
 use crate::settings::Settings;
 use crate::snapshot;
@@ -545,12 +546,20 @@ impl App {
         }
 
         let view = builder
+            .with_navigation_handler(|uri| {
+                // Cross-platform scheme guard (protects Linux WebKitGTK as well as Windows).
+                if uri.starts_with("lite://") || uri.starts_with("http://lite.") || uri.starts_with("https://lite.") {
+                    return true;
+                }
+                crate::ipc::is_safe_navigation_url(&uri)
+            })
             .with_custom_protocol("lite".into(), move |_webview_id, req| {
                 let uri = req.uri().to_string();
                 let body = if let Ok(c) = lite_cache.read() {
+                    let ar = c.settings.ui_lang == "ar";
                     if uri.contains("error") {
                         let (target_url, reason) = crate::ipc::parse_error_page_query(&uri);
-                        render_error_html(&target_url, &reason).into_bytes()
+                        pages::render_error_html(&target_url, &reason, ar).into_bytes()
                     } else if uri.contains("newtab") {
                         if c.dark_mode {
                             c.newtab_dark.clone()
@@ -564,39 +573,52 @@ impl App {
                             c.downloads_light.clone()
                         }
                     } else if uri.contains("history") {
-                        render_history_html(&c.history).into_bytes()
+                        pages::render_history_html(&c.history, ar).into_bytes()
                     } else if uri.contains("bookmarks") {
-                        render_bookmarks_html(&c.bookmarks).into_bytes()
+                        pages::render_bookmarks_html(&c.bookmarks, ar).into_bytes()
                     } else if uri.contains("settings") {
-                        render_settings_html(&c.settings, c.last_pws, c.open_tabs).into_bytes()
+                        pages::render_settings_html(&c.settings, c.last_pws, c.open_tabs)
+                            .into_bytes()
                     } else if uri.contains("diagnostics") {
-                        render_diagnostics_html(
+                        pages::render_diagnostics_html(
                             &c.runtime_ver,
                             c.open_tabs,
                             c.last_pws,
                             &c.flags_snapshot,
+                            ar,
                         )
                         .into_bytes()
                     } else if uri.contains("about") {
-                        render_about_html().into_bytes()
+                        pages::render_about_html(ar).into_bytes()
                     } else if uri.contains("stats") {
-                        render_stats_html(c.open_tabs, c.last_pws, &c.settings).into_bytes()
+                        pages::render_stats_html(c.open_tabs, c.last_pws, &c.settings).into_bytes()
                     } else if uri.contains("workspaces") {
-                        render_workspaces_html(&resolve_data_root().join("workspaces.json"))
-                            .into_bytes()
+                        pages::render_workspaces_html(
+                            &resolve_data_root().join("workspaces.json"),
+                            ar,
+                        )
+                        .into_bytes()
                     } else if uri.contains("extensions") {
-                        render_extensions_html(c.settings.extensions_enabled).into_bytes()
+                        pages::render_extensions_html(
+                            c.settings.extensions_enabled,
+                            &resolve_extensions_dir(),
+                            ar,
+                        )
+                        .into_bytes()
                     } else if uri.contains("reading-list") {
-                        render_reading_list_html(&resolve_data_root().join("reading_list.json"))
-                            .into_bytes()
+                        pages::render_reading_list_html(
+                            &resolve_data_root().join("reading_list.json"),
+                            ar,
+                        )
+                        .into_bytes()
                     } else if uri.contains("reader") {
                         let target = uri.split("?url=").nth(1).unwrap_or("");
-                        render_reader_html(target).into_bytes()
+                        pages::render_reader_html(target, ar).into_bytes()
                     } else {
-                        b"<h1>Lite</h1><p>Unknown internal page.</p>".to_vec()
+                        b"<h1>SiftTab</h1><p>Unknown internal page.</p>".to_vec()
                     }
                 } else {
-                    b"<h1>Lite</h1><p>Unavailable.</p>".to_vec()
+                    b"<h1>SiftTab</h1><p>Unavailable.</p>".to_vec()
                 };
                 Response::builder()
                     .header(CONTENT_TYPE, "text/html; charset=utf-8")
@@ -2479,7 +2501,8 @@ impl App {
 
     pub fn handle_audio_changed(&mut self, tab_id: u32, playing: bool) {
         if let Some(tab) = self.tab_manager.get_mut(tab_id) {
-            tab.no_sleep = tab.pinned || playing;
+            tab.no_sleep =
+                tab.pinned || playing || self.settings.is_sleep_whitelisted(&tab.url);
             self.sync_ui();
         }
     }
@@ -3224,66 +3247,6 @@ impl App {
 
 const ERROR_PAGE_TITLE: &str = "Can't reach this page";
 
-fn render_error_html(attempted_url: &str, reason: &str) -> String {
-    let safe_reason = if reason.trim().is_empty() {
-        "This site could not be reached. Check the address or your internet connection."
-    } else {
-        reason.trim()
-    };
-    let esc_url = escape_html(attempted_url);
-    let esc_reason = escape_html(safe_reason);
-    let retry_btn = if crate::ipc::is_allowed_external_new_tab(attempted_url) {
-        format!("<a class='btn primary' href='{esc_url}'>Try again</a>")
-    } else {
-        String::new()
-    };
-    format!(
-        "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>\
-        <title>{ERROR_PAGE_TITLE}</title>\
-        <style>\
-        body{{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;\
-        background:#16181d;color:#eef1f5;font-family:system-ui,'Segoe UI',sans-serif;padding:24px;box-sizing:border-box;}}\
-        .card{{max-width:520px;width:100%;background:#1e222a;border:1px solid #303642;border-radius:12px;padding:28px 32px;}}\
-        h1{{margin:0 0 10px;font-size:22px;font-weight:650;}}\
-        .reason{{margin:0 0 14px;color:#b2bac7;line-height:1.5;font-size:14px;}}\
-        .url{{display:block;padding:10px 12px;border-radius:8px;background:#12151a;border:1px solid #2b313c;\
-        color:#8ecae6;font-family:ui-monospace,Consolas,monospace;font-size:12px;word-break:break-all;margin-bottom:20px;}}\
-        .actions{{display:flex;gap:10px;flex-wrap:wrap;}}\
-        .btn{{display:inline-block;padding:9px 18px;border-radius:8px;text-decoration:none;font-weight:600;font-size:13px;\
-        background:#2b313c;color:#eef1f5;border:1px solid #3a4250;}}\
-        .btn.primary{{background:#12a594;color:#061614;border-color:#12a594;}}\
-        </style></head><body>\
-        <div class='card'>\
-        <h1>{ERROR_PAGE_TITLE}</h1>\
-        <p class='reason'>{esc_reason}</p>\
-        <code class='url'>{esc_url}</code>\
-        <div class='actions'>{retry_btn}<a class='btn' href='lite://newtab'>New Tab</a></div>\
-        </div></body></html>"
-    )
-}
-
-fn render_diagnostics_html(
-    runtime_ver: &str,
-    open_tabs: usize,
-    last_pws: f64,
-    flags_snapshot: &str,
-) -> String {
-    let ver_esc = escape_html(runtime_ver);
-    let flags_esc = escape_html(flags_snapshot);
-    format!(
-        "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Lite Diagnostics</title>\
-        <style>body{{font-family:'Segoe UI',sans-serif;padding:24px;background:#1e2024;color:#f2f4f8;}}\
-        code{{background:#2b2d32;padding:2px 6px;border-radius:4px;}}</style></head><body>\
-        <h2>SiftTab Diagnostics</h2>\
-        <p><b>WebView2 Runtime:</b> <code>{ver_esc}</code></p>\
-        <p><b>Open Tabs:</b> {open_tabs}</p>\
-        <p><b>Last Private WS:</b> {last_pws:.1} MB</p>\
-        <p><b>Experimental Flags:</b> <code>{flags_esc}</code></p>\
-        <p><b>Tracking Prevention:</b> Balanced</p>\
-        </body></html>"
-    )
-}
-
 fn chrome_rect_h(width: u32, chrome_h: u32) -> Rect {
     Rect {
         position: Position::Logical(WryPos::new(0.0, 0.0)),
@@ -3355,89 +3318,6 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn render_reading_list_html(path: &Path) -> String {
-    let items = storage::load_reading_list(path);
-    let mut rows = String::new();
-    for item in items.iter().rev() {
-        rows.push_str(&format!(
-            "<div style='padding:10px 0;border-bottom:1px solid #2a2e36;'>\
-            <a href='{}' style='color:#12a594;text-decoration:none;font-weight:600;'>{}</a>\
-            <div style='font-size:12px;color:#9aa0ab;'>{}</div></div>",
-            escape_html(&item.url),
-            escape_html(&item.title),
-            escape_html(&item.url)
-        ));
-    }
-    if rows.is_empty() {
-        rows = String::from("<p style='color:#9aa0ab;'>Reading list is empty. Save pages from the toolbar or Settings.</p>");
-    }
-    format!(
-        "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Reading List — SiftTab</title>\
-        <style>body{{font-family:system-ui,'Segoe UI',sans-serif;padding:24px;background:#14161a;color:#f2f4f8;max-width:760px;margin:auto;}}</style></head>\
-        <body><h2>Reading List</h2>{rows}</body></html>"
-    )
-}
-
-fn render_reader_html(encoded_url: &str) -> String {
-    let clean = escape_html(encoded_url);
-    format!(
-        "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Reader Mode — SiftTab</title>\
-        <style>body{{font-family:Georgia,system-ui,serif;padding:36px 24px;background:#181a1f;color:#e6e8ec;max-width:680px;margin:auto;line-height:1.75;}}\
-        a{{color:#12a594;}}</style></head>\
-        <body><h2>Lightweight Reader Mode</h2>\
-        <p style='color:#9aa0ab;'>Target page: <a href='{clean}'>{clean}</a></p>\
-        <p>Open any article and use <b>lite://reader</b> to read distraction-free with minimal script and memory overhead.</p></body></html>"
-    )
-}
-
-fn render_extensions_html(enabled: bool) -> String {
-    let ext_dir = resolve_extensions_dir();
-    let _ = std::fs::create_dir_all(&ext_dir);
-    let mut rows = String::new();
-    if let Ok(entries) = std::fs::read_dir(&ext_dir) {
-        for entry in entries.flatten() {
-            let p = entry.path();
-            if p.is_dir() {
-                let name = p
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_default();
-                let esc = escape_html(&name);
-                rows.push_str(&format!(
-                    "<div class='row'><span><b>{esc}</b></span>\
-                    <button class='sec' data-name=\"{esc}\" onclick=\"cmd('remove', null, this.dataset.name)\">Remove</button></div>"
-                ));
-            }
-        }
-    }
-    if rows.is_empty() {
-        rows = String::from("<p style='color:#9aa0ab;'>No unpacked extensions installed yet.</p>");
-    }
-    let checked = if enabled { "checked" } else { "" };
-    let dir_esc = escape_html(&ext_dir.to_string_lossy());
-    format!(
-        "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Extensions — SiftTab</title>\
-        <style>body{{font-family:system-ui,'Segoe UI',sans-serif;padding:24px;background:#14161a;color:#f2f4f8;max-width:760px;margin:auto;}}\
-        .card{{background:#1e2024;border:1px solid #30343c;padding:16px;border-radius:8px;margin-bottom:16px;}}\
-        .row{{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid #2a2e36;}}\
-        input[type=text]{{width:70%;padding:8px;background:#111317;color:#f2f4f8;border:1px solid #30343c;border-radius:6px;}}\
-        button{{padding:8px 14px;border:none;border-radius:6px;background:#12a594;color:#0b1413;font-weight:600;cursor:pointer;margin-left:6px;}}\
-        button.sec{{background:#30343c;color:#f2f4f8;}}</style></head><body>\
-        <h2>Chromium / Edge Extensions</h2>\
-        <div class='card'><label style='display:flex;gap:10px;align-items:center;'>\
-        <input type='checkbox' {checked} onchange=\"cmd(this.checked ? 'enable' : 'disable')\">\
-        <span>Enable unpacked browser extensions (applies to newly opened tabs / restart)</span></label>\
-        <p style='color:#9aa0ab;font-size:12px;margin-top:8px;'>Folder: <code>{dir_esc}</code> <button class='sec' onclick=\"cmd('open_folder')\">Open Folder</button></p></div>\
-        <div class='card'><h3>Import Unpacked Extension (folder containing <code>manifest.json</code>)</h3>\
-        <input id='ext-path' type='text' placeholder='C:\\path\\to\\unpacked-extension'>\
-        <button onclick=\"cmd('import', document.getElementById('ext-path').value)\">Import</button>\
-        <p style='color:#9aa0ab;font-size:12px;margin-top:8px;'>Note: Only install extensions you trust. Unpacked folders from Chrome/Edge containing <code>manifest.json</code> are copied locally.</p></div>\
-        <div class='card'><h3>Installed Extensions</h3>{rows}</div>\
-        <script>function cmd(action, path, name){{window.ipc.postMessage(JSON.stringify({{type:'extension_command',action,path:path||null,name:name||null}}));setTimeout(()=>location.reload(),250);}}</script>\
-        </body></html>"
-    )
-}
-
 fn enforce_cache_cap(cache_dir: &Path, cap_mb: u64) {
     let cap_bytes = cap_mb.saturating_mul(1024 * 1024);
     let Ok(entries) = std::fs::read_dir(cache_dir) else {
@@ -3473,288 +3353,6 @@ fn enforce_cache_cap(cache_dir: &Path, cap_mb: u64) {
     }
 }
 
-fn render_settings_html(s: &Settings, last_pws: f64, open_tabs: usize) -> String {
-    let wl = escape_html(&s.sleep_whitelist.join(", "));
-    let bl = escape_html(&s.sleep_blacklist.join(", "));
-    format!(
-        r#"<!DOCTYPE html><html><head><meta charset='utf-8'><title>SiftTab Settings</title>
-<style>
-body{{font-family:system-ui,'Segoe UI',sans-serif;padding:24px;background:#14161a;color:#f2f4f8;max-width:720px;margin:auto;color-scheme:dark;}}
-h2{{margin-bottom:16px;}} .card{{background:#1e2024;border:1px solid #30343c;padding:16px;border-radius:10px;margin-bottom:16px;}}
-label{{display:flex;justify-content:space-between;align-items:center;margin:8px 0;font-size:14px;gap:12px;}}
-input,select{{background:#14161a;color:#f2f4f8;border:1px solid #3d4048;border-radius:6px;padding:4px 8px;width:180px;color-scheme:dark;}}
-select option{{background:#14161a;color:#f2f4f8;}}
-button{{padding:8px 16px;border:none;border-radius:6px;background:#12a594;color:#0b1413;font-weight:600;cursor:pointer;margin-right:8px;}}
-button.sec{{background:#3d4048;color:#f2f4f8;}}
-</style></head><body>
-<h2>SiftTab Settings</h2>
-<div class='card'><b>Live Stats:</b> {open_tabs} open tabs | Private WS: {last_pws:.1} MB | <a href='lite://workspaces' style='color:#12a594;text-decoration:none;'>Workspaces</a> &middot; <a href='lite://stats' style='color:#12a594;text-decoration:none;'>Stats</a> &middot; <a href='lite://reading-list' style='color:#12a594;text-decoration:none;'>Reading List</a> &middot; <a href='lite://extensions' style='color:#12a594;text-decoration:none;'>Extensions</a> &middot; <a href='lite://about' style='color:#12a594;text-decoration:none;'>About &amp; Licenses</a></div>
-<div class='card'>
-  <h3>Memory &amp; Performance</h3>
-  <label>Budget (MB) <input id='budget' type='number' value='{}'></label>
-  <label>Soft Limit (MB) <input id='soft' type='number' value='{}'></label>
-  <label>Hard Limit (MB) <input id='hard' type='number' value='{}'></label>
-  <label>Max Live Tabs <input id='max_live' type='number' value='{}'></label>
-  <label>Max Suspended Tabs <input id='max_susp' type='number' value='{}'></label>
-  <label>Idle Suspend (sec) <input id='idle' type='number' value='{}'></label>
-  <label>RAM Saver Mode (block heavy media/images/fonts) <input id='ram_saver' type='checkbox' {} style='width:auto'></label>
-  <label>Never Sleep Domains (comma separated) <input id='sleep_wl' type='text' value='{wl}' placeholder='web.whatsapp.com, youtube.com'></label>
-  <label>Immediate Sleep Domains (comma separated) <input id='sleep_bl' type='text' value='{bl}' placeholder='news.example.com'></label>
-  <label>Auto Cache Cap (MB) <input id='cache_cap' type='number' min='50' max='4096' value='{}'></label>
-</div>
-<div class='card'>
-  <h3>Privacy, Updates &amp; Language</h3>
-  <label>Performance Mode (no animations) <input id='perf' type='checkbox' {} style='width:auto'></label>
-  <label>Adblock Enabled <input id='adblock' type='checkbox' {} style='width:auto'></label>
-  <label>HTTPS-Only Upgrade <input id='https_only' type='checkbox' {} style='width:auto'></label>
-  <label>Strip Tracking Params (utm_*, fbclid, gclid) <input id='strip_trk' type='checkbox' {} style='width:auto'></label>
-  <label>Clear History on Exit <input id='clear_exit' type='checkbox' {} style='width:auto'></label>
-  <label>Check GitHub Updates on Startup <input id='upd_chk' type='checkbox' {} style='width:auto'></label>
-  <label>Download Connections (1–8) <input id='dl_conns' type='number' min='1' max='8' value='{}'></label>
-  <label>Max Concurrent Downloads (1–6) <input id='dl_conc' type='number' min='1' max='6' value='{}'></label>
-  <label>Download Speed Limit (KB/s, 0=none) <input id='dl_limit' type='number' min='0' value='{}'></label>
-  <label>UI Language <select id='ui_lang'>
-    <option value='en'>English (LTR)</option>
-    <option value='ar'>العربية (RTL)</option>
-  </select></label>
-  <label>Search Engine <select id='engine'>
-    <option value='duckduckgo'>DuckDuckGo</option>
-    <option value='google'>Google</option>
-    <option value='bing'>Bing</option>
-    <option value='brave'>Brave</option>
-  </select></label>
-</div>
-<button onclick='save()'>Save</button>
-<button class='sec' onclick='reset()'>Restore Defaults</button>
-<button class='sec' onclick='exportCfg()'>Export JSON</button>
-<button class='sec' onclick='importCfg()'>Import JSON</button>
-<span id='msg'></span>
-<script>
-document.getElementById('engine').value = {};
-document.getElementById('ui_lang').value = {};
-function exportCfg() {{
-  window.ipc.postMessage(JSON.stringify({{ type:'settings_command', action:'export', path:null }}));
-  document.getElementById('msg').textContent = 'Exported sifttab-settings.json to Downloads!';
-}}
-function importCfg() {{
-  var p = prompt('Enter full path to sifttab-settings.json:');
-  if (p) {{
-    window.ipc.postMessage(JSON.stringify({{ type:'settings_command', action:'import', path:p }}));
-    setTimeout(function(){{ location.reload(); }}, 300);
-  }}
-}}
-function save() {{
-  window.ipc.postMessage(JSON.stringify({{
-    type:'save_settings',
-    budget_mb: +document.getElementById('budget').value,
-    soft_limit_mb: +document.getElementById('soft').value,
-    hard_limit_mb: +document.getElementById('hard').value,
-    max_live: +document.getElementById('max_live').value,
-    max_suspended: +document.getElementById('max_susp').value,
-    idle_suspend_secs: +document.getElementById('idle').value,
-    adblock_enabled: document.getElementById('adblock').checked,
-    search_engine: document.getElementById('engine').value,
-    performance_mode: document.getElementById('perf').checked,
-    download_connections: +document.getElementById('dl_conns').value,
-    max_concurrent_downloads: +document.getElementById('dl_conc').value,
-    download_speed_limit_kbps: +document.getElementById('dl_limit').value,
-    ram_saver_mode: document.getElementById('ram_saver').checked,
-    clear_on_exit: document.getElementById('clear_exit').checked,
-    strip_tracking_params: document.getElementById('strip_trk').checked,
-    https_only: document.getElementById('https_only').checked,
-    auto_cache_cap_mb: +document.getElementById('cache_cap').value,
-    update_check_enabled: document.getElementById('upd_chk').checked,
-    sleep_whitelist: document.getElementById('sleep_wl').value,
-    sleep_blacklist: document.getElementById('sleep_bl').value,
-    ui_lang: document.getElementById('ui_lang').value
-  }}));
-  document.getElementById('msg').textContent = 'Saved!';
-}}
-function reset() {{
-  window.ipc.postMessage(JSON.stringify({{ type:'reset_settings' }}));
-  location.reload();
-}}
-</script></body></html>"#,
-        s.budget_mb,
-        s.soft_limit_mb,
-        s.hard_limit_mb,
-        s.max_live,
-        s.max_suspended,
-        s.idle_suspend_secs,
-        if s.ram_saver_mode { "checked" } else { "" },
-        s.auto_cache_cap_mb,
-        if s.performance_mode { "checked" } else { "" },
-        if s.adblock_enabled { "checked" } else { "" },
-        if s.https_only { "checked" } else { "" },
-        if s.strip_tracking_params {
-            "checked"
-        } else {
-            ""
-        },
-        if s.clear_on_exit { "checked" } else { "" },
-        if s.update_check_enabled {
-            "checked"
-        } else {
-            ""
-        },
-        s.download_connections,
-        s.max_concurrent_downloads,
-        s.download_speed_limit_kbps,
-        serde_json::to_string(allowed_search_engine(&s.search_engine))
-            .unwrap_or_else(|_| String::from("\"duckduckgo\"")),
-        serde_json::to_string(allowed_ui_lang(&s.ui_lang))
-            .unwrap_or_else(|_| String::from("\"en\""))
-    )
-}
-
-fn render_history_html(entries: &[HistoryEntry]) -> String {
-    let mut rows = String::new();
-    for e in entries.iter().rev().take(200) {
-        rows.push_str(&format!(
-            "<li><a href='{}'>{}</a> <small>{}</small></li>",
-            escape_html(&e.url),
-            escape_html(&e.title),
-            escape_html(&e.url)
-        ));
-    }
-    format!(
-        "<!DOCTYPE html><html><head><meta charset='utf-8'><title>History</title>\
-        <style>body{{font-family:'Segoe UI',sans-serif;padding:24px;background:#1e2024;color:#f2f4f8;}}\
-        a{{color:#4cc2ff;text-decoration:none;}} li{{margin:8px 0;}} small{{color:#9aa0ab;}}</style></head>\
-        <body><h2>History</h2><ul>{rows}</ul></body></html>"
-    )
-}
-
-fn render_bookmarks_html(bookmarks: &[Bookmark]) -> String {
-    let mut rows = String::new();
-    for b in bookmarks.iter().rev() {
-        rows.push_str(&format!(
-            "<li style='margin:8px 0;'><a href='{}'>{}</a> <small>{}</small></li>",
-            escape_html(&b.url),
-            escape_html(&b.title),
-            escape_html(&b.url)
-        ));
-    }
-    format!(
-        "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Bookmarks — SiftTab</title>\
-        <style>body{{font-family:system-ui,'Segoe UI',sans-serif;padding:24px;background:#14161a;color:#f2f4f8;max-width:780px;margin:auto;}}\
-        .card{{background:#1e2024;border:1px solid #30343c;padding:14px;border-radius:8px;margin-bottom:16px;}}\
-        input{{width:66%;padding:6px 8px;background:#111317;color:#f2f4f8;border:1px solid #30343c;border-radius:6px;}}\
-        button{{padding:6px 12px;border:none;border-radius:6px;background:#12a594;color:#0b1413;font-weight:600;cursor:pointer;margin-left:6px;}}\
-        button.sec{{background:#30343c;color:#f2f4f8;}}\
-        a{{color:#12a594;text-decoration:none;}} small{{color:#9aa0ab;}}</style></head>\
-        <body><h2>Bookmarks</h2>\
-        <div class='card'>\
-          <button onclick=\"bm('export')\">Export bookmarks.html</button>\
-          <div style='margin-top:10px;'>\
-            <input id='bm-path' type='text' placeholder='Path to Chrome/Edge/Firefox bookmarks.html' />\
-            <button class='sec' onclick=\"bm('import', document.getElementById('bm-path').value)\">Import</button>\
-          </div>\
-        </div>\
-        <ul>{rows}</ul>\
-        <script>function bm(action,path){{window.ipc.postMessage(JSON.stringify({{type:'bookmark_command',action,path:path||null}}));if(action==='import')setTimeout(()=>location.reload(),250);}}</script>\
-        </body></html>"
-    )
-}
-
-fn render_workspaces_html(path: &Path) -> String {
-    let items = storage::load_workspaces(path);
-    let mut rows = String::new();
-    for w in &items {
-        let name_esc = escape_html(&w.name);
-        let name_js = serde_json::to_string(&w.name).unwrap_or_else(|_| "\"\"".into());
-        rows.push_str(&format!(
-            "<div class='card' style='display:flex;align-items:center;justify-content:space-between;gap:12px;'>\
-            <div><b>{name_esc}</b><div style='color:#8b9bb0;font-size:12px;margin-top:4px;'>{} saved tabs</div></div>\
-            <div style='display:flex;gap:8px;'>\
-            <button onclick='ws(\"open\",{name_js})'>Open</button>\
-            <button class='sec' onclick='ws(\"delete\",{name_js})'>Delete</button>\
-            </div></div>",
-            w.urls.len()
-        ));
-    }
-    if rows.is_empty() {
-        rows.push_str("<div class='card' style='color:#8b9bb0;'>No saved workspaces yet. Save your current open tabs above!</div>");
-    }
-    format!(
-        "<!DOCTYPE html><html><head><meta charset='utf-8'><title>SiftTab Workspaces</title>\
-        <style>body{{margin:0;padding:32px;background:#0e1419;color:#e6edf3;font:14px system-ui,Segoe UI,sans-serif;}}\
-        .card{{max-width:700px;background:#141b22;border:1px solid #263540;border-radius:10px;padding:16px;margin-bottom:12px;}}\
-        input{{background:#0e1419;color:#e6edf3;border:1px solid #263540;border-radius:6px;padding:8px 12px;font-size:14px;width:260px;}}\
-        button{{background:#12a594;color:#051314;border:none;border-radius:6px;padding:8px 14px;font-weight:700;cursor:pointer;}}\
-        button.sec{{background:#1f2a33;color:#e6edf3;border:1px solid #263540;}}</style></head><body>\
-        <h2>SiftTab Workspaces</h2>\
-        <p style='color:#8b9bb0;margin:6px 0 18px;'>Save groups of open tabs. Restored background tabs open <b>sleeping</b> to keep RAM minimal.</p>\
-        <div class='card' style='display:flex;gap:10px;align-items:center;'>\
-        <input id='ws_name' placeholder='Workspace name (e.g. Dev, Study)' maxlength='32' />\
-        <button onclick='saveWs()'>Save Open Tabs</button></div>\
-        {rows}\
-        <script>\
-        function ws(action,name){{window.ipc.postMessage(JSON.stringify({{type:'workspace_command',action:action,name:name}}));if(action!=='open')setTimeout(()=>location.reload(),200);}}\
-        function saveWs(){{var n=document.getElementById('ws_name').value.trim();if(n)ws('save',n);}}\
-        </script></body></html>"
-    )
-}
-
-fn render_stats_html(open_tabs: usize, last_pws: f64, settings: &Settings) -> String {
-    let budget = settings.budget_mb.min(500.0);
-    let pct = if budget > 0.0 {
-        ((last_pws / budget) * 100.0).min(100.0)
-    } else {
-        0.0
-    };
-    let status = if last_pws <= budget {
-        "Within 500 MB target"
-    } else {
-        "Above target — trimming active"
-    };
-    format!(
-        "<!DOCTYPE html><html><head><meta charset='utf-8'><title>SiftTab Stats</title>\
-        <style>body{{margin:0;padding:32px;background:#0e1419;color:#e6edf3;font:14px system-ui,Segoe UI,sans-serif;}}\
-        .card{{max-width:700px;background:#141b22;border:1px solid #263540;border-radius:10px;padding:18px;margin-bottom:14px;}}\
-        .bar{{height:12px;background:#1f2a33;border-radius:6px;overflow:hidden;margin-top:8px;}}\
-        .fill{{height:100%;background:#12a594;width:{pct:.1}%;}}</style></head><body>\
-        <h2>SiftTab Local Stats</h2>\
-        <div class='card'><b>Memory Target:</b> {last_pws:.1} MB / {budget:.0} MB ({status})\
-        <div class='bar'><div class='fill'></div></div></div>\
-        <div class='card'><b>Open Tabs:</b> {open_tabs} &middot; <b>Max Live:</b> {} &middot; <b>Max Suspended:</b> {} &middot; <b>Never-Sleep Sites:</b> {}</div>\
-        <div class='card'><b>Address-Bar Bangs:</b> <code>!gh</code> GitHub &middot; <code>!yt</code> YouTube &middot; <code>!w</code> Wikipedia &middot; <code>!rs</code> crates.io &middot; <code>!ddg</code> DuckDuckGo</div>\
-        </body></html>",
-        settings.max_live,
-        settings.max_suspended,
-        settings.sleep_whitelist.len(),
-    )
-}
-
-fn render_about_html() -> String {
-    let icon = include_str!("../assets/lite-icon.svg");
-    let licenses = escape_html(include_str!("../THIRD_PARTY_LICENSES.md"));
-    format!(
-        "<!DOCTYPE html><html><head><meta charset='utf-8'><title>About SiftTab</title>\
-        <style>body{{font-family:system-ui,'Segoe UI',sans-serif;padding:24px;background:#14161a;color:#f2f4f8;max-width:860px;margin:auto;line-height:1.5;}}\
-        .hdr{{display:flex;align-items:center;gap:12px;margin-bottom:16px;}} .hdr svg{{width:44px;height:44px;}}\
-        .card{{background:#1e2024;border:1px solid #30343c;padding:16px;border-radius:8px;margin-bottom:16px;}}\
-        a{{color:#12a594;text-decoration:none;}} pre{{white-space:pre-wrap;font-size:12px;color:#c9d1d9;max-height:520px;overflow:auto;background:#111317;padding:12px;border-radius:6px;border:1px solid #262a31;}}</style></head>\
-        <body>\
-        <div class='hdr'>{icon}<div><h2 style='margin:0;'>SiftTab</h2><small style='color:#9aa0ab;'>Independent project &middot; Uses Microsoft Edge WebView2 Runtime</small></div></div>\
-        <div class='card'>\
-        <p>This project is independent and is <b>not</b> affiliated with, sponsored by, or endorsed by Microsoft or DuckDuckGo. All product names and trademarks belong to their respective owners.</p>\
-        <p>Search results (default engine) are provided by <a href='https://duckduckgo.com'>DuckDuckGo</a>. Adblock filter lists (EasyList &amp; EasyPrivacy) are authored by <a href='https://easylist.to/'>The EasyList authors</a> (GPL-3.0-or-later OR CC BY-SA 3.0).</p>\
-        <p>WebView2 Runtime redistribution docs: <a href='https://learn.microsoft.com/en-us/microsoft-edge/webview2/how-to/distribute'>learn.microsoft.com/.../webview2/how-to/distribute</a>.</p>\
-        </div>\
-        <div class='card'><h3>Third-Party Licenses (THIRD_PARTY_LICENSES.md)</h3><pre>{licenses}</pre></div>\
-        </body></html>"
-    )
-}
-
-fn escape_html(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#39;")
-}
-
 fn build_chrome_html() -> String {
     let html = include_str!("../ui/index.html");
     let tokens = include_str!("../ui/tokens.css");
@@ -3776,23 +3374,6 @@ fn sanitize_form_state_json(raw: &str) -> Option<String> {
     let mut fields: Vec<FormField> = serde_json::from_str(raw).ok()?;
     fields.truncate(60);
     serde_json::to_string(&fields).ok()
-}
-
-fn allowed_search_engine(engine: &str) -> &'static str {
-    match engine {
-        "google" => "google",
-        "bing" => "bing",
-        "brave" => "brave",
-        _ => "duckduckgo",
-    }
-}
-
-fn allowed_ui_lang(lang: &str) -> &'static str {
-    if lang == "ar" {
-        "ar"
-    } else {
-        "en"
-    }
 }
 
 fn sanitize_settings(s: &mut Settings) {
@@ -3817,8 +3398,8 @@ fn sanitize_settings(s: &mut Settings) {
     s.download_connections = s.download_connections.clamp(1, 8);
     s.max_concurrent_downloads = s.max_concurrent_downloads.clamp(1, 6);
     s.auto_cache_cap_mb = s.auto_cache_cap_mb.clamp(50, 4096);
-    s.search_engine = allowed_search_engine(&s.search_engine).to_string();
-    s.ui_lang = allowed_ui_lang(&s.ui_lang).to_string();
+    s.search_engine = pages::allowed_search_engine(&s.search_engine).to_string();
+    s.ui_lang = pages::allowed_ui_lang(&s.ui_lang).to_string();
 }
 
 fn extract_origin(url: &str) -> Option<(String, String)> {

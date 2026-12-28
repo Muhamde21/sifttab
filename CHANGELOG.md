@@ -2,6 +2,20 @@
 
 All notable changes to **SiftTab** are documented here.
 
+## [0.5.3] - 2026-12-29
+### Refactored (`ponytail`)
+- Extracted all internal `lite://` HTML page renderers, `escape_html`, `allowed_search_engine`, and `allowed_ui_lang` into `src/pages.rs` (`-419` lines from `src/app.rs`, zero new dependencies).
+
+### Added
+- **Arabic RTL (`ui_lang = "ar"`) for internal `lite://*` pages (`src/pages.rs`):** translated `error`, `diagnostics`, `reading-list`, `reader`, `extensions`, `settings`, `history`, `bookmarks`, `workspaces`, `stats`, and `about` via a minimal `tr(ar, en, ar_s)` helper.
+- **Cross-platform navigation scheme guard (`src/app.rs`):** added `wry`'s built-in `with_navigation_handler` so unsafe schemes are blocked on Linux WebKitGTK as well as Windows with zero extra crates.
+- **Accessibility polish (`ui/style.css`, `ui/index.html`):** added `focus-visible` keyboard outlines, raised `.tab.sleeping` opacity to `0.72` for better light-mode contrast, and added `role="status" aria-live="polite"` to `#dl-toast`.
+- **CI Linux smoke test (`.github/workflows/ci.yml`):** runs `xvfb-run` startup check on Ubuntu CI.
+
+### Fixed
+- **Linux Wayland startup (`src/main.rs`):** automatically defaults `GDK_BACKEND=x11` (XWayland) when `DISPLAY` is present and `GDK_BACKEND` is unset, fixing `the window handle kind is not supported` out of the box on Ubuntu/Fedora/WSL2.
+- **Whitelist `no_sleep` drift (`src/app.rs`):** `handle_audio_changed` now preserves `no_sleep` for sites in `sleep_whitelist`.
+
 ## [0.5.1] - 2026-12-28
 ### Added
 - **Redesigned Start Page & seasonal holiday theme (`ui/newtab.html`, `ui/index.html`, `ui/app.js`):** cleaner hero card, quick-links grid, keyboard shortcut bar, subtle `🎄` badge in the top chrome, and GPU-only CSS falling snow active automatically Dec 20 – Jan 2 (with Snow On/Off toggle and `prefers-reduced-motion` support; 0 canvas, 0 rAF).

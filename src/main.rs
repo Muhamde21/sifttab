@@ -5,6 +5,7 @@ mod app;
 mod downloader;
 mod ipc;
 mod memory_monitor;
+mod pages;
 mod session;
 mod settings;
 mod snapshot;
@@ -73,6 +74,13 @@ fn show_error_dialog(title: &str, message: &str) {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // wry 0.50's build_as_child(&window) requires an X11 handle on Linux.
+    // Default to X11 (XWayland) when DISPLAY is available so Wayland works out of the box.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("GDK_BACKEND").is_none() && std::env::var_os("DISPLAY").is_some() {
+        std::env::set_var("GDK_BACKEND", "x11");
+    }
+
     install_panic_hook();
     updater::cleanup_old_binary();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
