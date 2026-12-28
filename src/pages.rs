@@ -288,7 +288,7 @@ button{{padding:8px 16px;border:none;border-radius:6px;background:#12a594;color:
 button.sec{{background:#3d4048;color:#f2f4f8;}}
 </style></head><body>
 <h2>{title}</h2>
-<div class='card'><b>{live_lbl}:</b> {open_tabs} {tabs_word} | Private WS: {last_pws:.1} MB | <a href='lite://workspaces' style='color:#12a594;text-decoration:none;'>{}</a> &middot; <a href='lite://stats' style='color:#12a594;text-decoration:none;'>{}</a> &middot; <a href='lite://reading-list' style='color:#12a594;text-decoration:none;'>{}</a> &middot; <a href='lite://extensions' style='color:#12a594;text-decoration:none;'>{}</a> &middot; <a href='lite://about' style='color:#12a594;text-decoration:none;'>{}</a></div>
+<div class='card'><b>{live_lbl}:</b> {open_tabs} {tabs_word} | Private WS: {last_pws:.1} MB | <a href='lite://workspaces' style='color:#12a594;text-decoration:none;'>{}</a> &middot; <a href='lite://stats' style='color:#12a594;text-decoration:none;'>{}</a> &middot; <a href='lite://reading-list' style='color:#12a594;text-decoration:none;'>{}</a> &middot; <a href='lite://extensions' style='color:#12a594;text-decoration:none;'>{}</a> &middot; <a href='lite://whats-new' style='color:#12a594;text-decoration:none;'>{}</a> &middot; <a href='lite://about' style='color:#12a594;text-decoration:none;'>{}</a></div>
 <div class='card'>
   <h3>{mem_hdr}</h3>
   <label>{} <input id='budget' type='number' value='{}'></label>
@@ -379,6 +379,7 @@ function reset() {{
         tr(ar, "Stats", "الإحصائيات"),
         tr(ar, "Reading List", "قائمة القراءة"),
         tr(ar, "Extensions", "الإضافات"),
+        tr(ar, "What's New", "ما الجديد"),
         tr(ar, "About & Licenses", "حول والتراخيص"),
         tr(ar, "Budget (MB)", "الميزانية (MB)"),
         s.budget_mb,
@@ -639,4 +640,109 @@ pub fn render_about_html(ar: bool) -> String {
         <div class='card'><h3>{lic_hdr}</h3><pre>{licenses}</pre></div>\
         </body></html>"
     )
+}
+
+pub fn render_whats_new_html(ar: bool) -> String {
+    let lang_dir = dir_attr(ar);
+    let title = tr(ar, "What's New in SiftTab", "ما الجديد في SiftTab");
+    let v054 = tr(
+        ar,
+        "Floating Downloads popup now includes Pause, Resume, and Cancel controls. Added lite://whats-new and expanded security regression tests.",
+        "نافذة التحميلات العائمة تتضمن الآن أزرار إيقاف مؤقت واستئناف وإلغاء. تمت إضافة صفحة lite://whats-new وتوسيع اختبارات الأمان.",
+    );
+    let v053 = tr(
+        ar,
+        "Extracted internal lite:// pages into src/pages.rs with Arabic RTL translations, added cross-platform wry navigation guard, fixed Linux Wayland startup (XWayland fallback), and improved focus-visible/contrast accessibility.",
+        "فصل صفحات lite:// الداخلية إلى src/pages.rs مع ترجمة عربية RTL، إضافة حارس تنقل متعدد المنصات، إصلاح تشغيل Linux Wayland تلقائياً، وتحسين التباين وإمكانية الوصول.",
+    );
+    let v051 = tr(
+        ar,
+        "Redesigned start page with optional CSS-only holiday snow (Dec 20 - Jan 2), full Arabic toolbar translations, visible Reading List button, lite://error page, and Back/Forward URL sync.",
+        "إعادة تصميم صفحة البداية مع ثلج CSS موسمي خفيف، ترجمة عربية كاملة للشريط العلوي، زر قائمة القراءة، صفحة lite://error، ومزامنة شريط العنوان مع الرجوع والتقدم.",
+    );
+    let v050 = tr(
+        ar,
+        "Added 20 tab management tools in the tab context menu and RAM Saver threshold policy (70% soft reclaim, 85% hard limit).",
+        "إضافة 20 أداة لإدارة التبويبات في قائمة التبويب وسياسة RAM Saver (بدء التوفير عند 70% وحد أقصى 85%).",
+    );
+    format!(
+        "<!DOCTYPE html><html {lang_dir}><head><meta charset='utf-8'><title>{title}</title>\
+        <style>body{{font-family:system-ui,'Segoe UI',sans-serif;padding:24px;background:#14161a;color:#f2f4f8;max-width:740px;margin:auto;line-height:1.55;}}\
+        .card{{background:#1e2024;border:1px solid #30343c;padding:16px 18px;border-radius:10px;margin-bottom:12px;}}\
+        h3{{margin:0 0 6px;color:#12a594;font-size:15px;}} p{{margin:0;color:#d6dce6;font-size:14px;}}\
+        a{{color:#12a594;text-decoration:none;}}</style></head><body>\
+        <h2>{title}</h2>\
+        <div class='card'><h3>v0.5.4</h3><p>{v054}</p></div>\
+        <div class='card'><h3>v0.5.3</h3><p>{v053}</p></div>\
+        <div class='card'><h3>v0.5.1</h3><p>{v051}</p></div>\
+        <div class='card'><h3>v0.5.0</h3><p>{v050}</p></div>\
+        <p><a href='lite://settings'>&larr; {}</a></p>\
+        </body></html>",
+        tr(ar, "Back to Settings", "العودة إلى الإعدادات")
+    )
+}
+
+#[cfg(test)]
+mod security_tests {
+    use super::*;
+
+    #[test]
+    fn xss_payloads_are_escaped_in_all_internal_pages() {
+        let xss = "\"><script>alert(1)</script><img src=x onerror='alert(2)'>";
+        let js_break = "duckduckgo';alert(1);//";
+
+        let err_html = render_error_html(xss, xss, false);
+        assert!(!err_html.contains("<script>alert(1)</script>"));
+        assert!(!err_html.contains("<img src=x"));
+        assert!(err_html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+
+        let diag_html = render_diagnostics_html(xss, 1, 100.0, xss, true);
+        assert!(!diag_html.contains("<script>alert(1)</script>"));
+        assert!(diag_html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+
+        let reader_html = render_reader_html(xss, false);
+        assert!(!reader_html.contains("<script>alert(1)</script>"));
+
+        let mut s = Settings::default();
+        s.search_engine = js_break.to_string();
+        s.ui_lang = "ar';alert(1);//".to_string();
+        s.sleep_whitelist = vec![xss.to_string()];
+        s.sleep_blacklist = vec![xss.to_string()];
+        let settings_html = render_settings_html(&s, 250.0, 5);
+        assert!(!settings_html.contains("';alert(1);//"));
+        assert!(!settings_html.contains("<script>alert(1)</script>"));
+        assert!(settings_html.contains("\"duckduckgo\""));
+        assert!(settings_html.contains("\"en\""));
+
+        let hist = vec![HistoryEntry {
+            title: xss.to_string(),
+            url: format!("https://example.com/{xss}"),
+            visited_at: 1,
+        }];
+        let hist_html = render_history_html(&hist, true);
+        assert!(!hist_html.contains("<script>alert(1)</script>"));
+
+        let bms = vec![Bookmark {
+            title: xss.to_string(),
+            url: format!("https://example.com/{xss}"),
+        }];
+        let bm_html = render_bookmarks_html(&bms, false);
+        assert!(!bm_html.contains("<script>alert(1)</script>"));
+    }
+
+    #[test]
+    fn error_page_only_links_safe_http_retry() {
+        let js_url = "javascript:alert(1)";
+        let html = render_error_html(js_url, "blocked", false);
+        assert!(!html.contains("href='javascript:"));
+
+        let data_url = "data:text/html,<script>alert(1)</script>";
+        let html2 = render_error_html(data_url, "blocked", true);
+        assert!(!html2.contains("href='data:"));
+
+        let ok_url = "https://example.com/path?a=1&b=2";
+        let html3 = render_error_html(ok_url, "timeout", false);
+        assert!(html3.contains("Try again"));
+        assert!(html3.contains("https://example.com/path?a=1&amp;b=2"));
+    }
 }

@@ -2,6 +2,15 @@
 
 All notable changes to **SiftTab** are documented here.
 
+## [0.5.4] - 2026-12-29
+### Added
+- **Floating Downloads popup controls (`ui/dl_popup.html`, `src/ipc.rs`, `src/app.rs`):** added Pause, Resume, and Cancel buttons directly inside the floating Downloads overlay via allowlisted `UiToRust::DownloadControl`.
+- **In-app changelog page (`lite://whats-new`):** bilingual EN/AR (`ltr`/`rtl`) release highlights linked from `lite://settings`.
+- **Expanded security regression tests (`src/pages.rs`, `src/downloader/safety.rs`, `src/ipc.rs`):** adversarial coverage for XSS across internal `lite://*` pages, safe error-page retry links, null bytes, BiDi/LRM/RLM filename spoofing, trailing dot/space double-extensions, origin spoofing (`@`, subdomain, prefix tricks), unsafe navigation schemes, and Cyrillic homographs.
+
+### Security
+- **Null-byte & LRM/RLM download guard (`src/downloader/safety.rs`):** blocked `\0` in download URLs/filenames and added `\u{200E}`/`\u{200F}` to BiDi override detection.
+
 ## [0.5.3] - 2026-12-29
 ### Refactored (`ponytail`)
 - Extracted all internal `lite://` HTML page renderers, `escape_html`, `allowed_search_engine`, and `allowed_ui_lang` into `src/pages.rs` (`-419` lines from `src/app.rs`, zero new dependencies).

@@ -23,6 +23,7 @@ pub enum UiToRust {
     OpenDownloadFile { id: u64 },
     OpenDownloadFolder { id: u64 },
     OpenDownloadsFolder,
+    DownloadControl { action: String, id: u64 },
     PrintToPdf,
     DismissUpdate { version: String },
     OpenUpdateUrl { url: String },
@@ -630,5 +631,46 @@ mod tests {
         let (parsed_url, parsed_reason) = parse_error_page_query(&err_uri);
         assert_eq!(parsed_url, orig);
         assert_eq!(parsed_reason, reason);
+    }
+
+    #[test]
+    fn intensive_origin_and_scheme_spoof_resistance() {
+        for spoof in [
+            "http://lite.settings.evil.com/",
+            "https://lite.settings@evil.com/",
+            "http://lite.settings-evil.com/",
+            "http://evil.com/lite://settings",
+            "https://lite.downloads.attacker.net/x",
+            "lite://settings.evil.com/",
+            "javascript://lite.settings/%0aalert(1)",
+        ] {
+            assert!(
+                !is_lite_page_origin(spoof, "settings"),
+                "expected spoof rejected: {spoof}"
+            );
+            assert!(
+                !is_lite_page_origin(spoof, "downloads"),
+                "expected spoof rejected: {spoof}"
+            );
+        }
+        assert!(is_lite_page_origin("lite://settings", "settings"));
+        assert!(is_lite_page_origin("http://lite.settings/", "settings"));
+        assert!(is_lite_page_origin("https://lite.settings/?tab=1", "settings"));
+        assert!(is_lite_page_origin("http://lite.downloads/#top", "downloads"));
+
+        for bad_nav in [
+            "JAVASCRIPT:alert(1)",
+            "VbScRiPt:msgbox(1)",
+            "data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==",
+            "file:///C:/Windows/System32/cmd.exe",
+            "file:///etc/passwd",
+        ] {
+            assert!(
+                !is_safe_navigation_url(bad_nav),
+                "expected unsafe nav blocked: {bad_nav}"
+            );
+        }
+        assert!(is_homograph_spoof("https://www.gооgle.com/login"));
+        assert!(!is_homograph_spoof("https://example.com/search?q=привет"));
     }
 }

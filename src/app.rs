@@ -611,6 +611,8 @@ impl App {
                             ar,
                         )
                         .into_bytes()
+                    } else if uri.contains("whats-new") {
+                        pages::render_whats_new_html(ar).into_bytes()
                     } else if uri.contains("reader") {
                         let target = uri.split("?url=").nth(1).unwrap_or("");
                         pages::render_reader_html(target, ar).into_bytes()
@@ -858,6 +860,14 @@ impl App {
                 #[cfg(not(windows))]
                 {
                     let _ = std::process::Command::new("xdg-open").arg(&dir).spawn();
+                }
+            }
+            UiToRust::DownloadControl { action, id } => {
+                if matches!(action.as_str(), "pause" | "resume" | "cancel") {
+                    self.handle_download_command(&action, Some(id), None, None);
+                    self.push_dl_popup_data();
+                } else {
+                    log::warn!("Rejected unsupported download_control action: {action}");
                 }
             }
             UiToRust::DismissUpdate { version } => {

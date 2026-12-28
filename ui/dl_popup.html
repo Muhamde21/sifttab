@@ -248,6 +248,25 @@
               send({ type: "close_downloads_popup" });
             });
             meta.appendChild(dirBtn);
+          } else if (!bad) {
+            const paused = st === "paused";
+            const ctrlBtn = document.createElement("button");
+            ctrlBtn.type = "button";
+            ctrlBtn.className = "dlp-open";
+            ctrlBtn.textContent = paused ? "Resume" : "Pause";
+            ctrlBtn.addEventListener("click", () => {
+              send({ type: "download_control", action: paused ? "resume" : "pause", id: it.id });
+            });
+            meta.appendChild(ctrlBtn);
+
+            const cancelBtn = document.createElement("button");
+            cancelBtn.type = "button";
+            cancelBtn.className = "dlp-open";
+            cancelBtn.textContent = "Cancel";
+            cancelBtn.addEventListener("click", () => {
+              send({ type: "download_control", action: "cancel", id: it.id });
+            });
+            meta.appendChild(cancelBtn);
           }
           body.appendChild(meta);
 
