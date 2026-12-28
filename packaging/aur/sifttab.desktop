@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=SiftTab
+Comment=Lightweight web browser built with Rust and WebKitGTK
+Exec=sifttab %U
+Icon=sifttab
+Terminal=false
+Categories=Network;WebBrowser;
+MimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
+StartupNotify=true

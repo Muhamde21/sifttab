@@ -1,0 +1,50 @@
+# Maintainer: Muhamde21 <https://github.com/Muhamde21>
+pkgname=sifttab
+pkgver=0.5.4
+pkgrel=1
+pkgdesc='Lightweight web browser built with Rust and WebKitGTK'
+arch=('x86_64')
+url='https://github.com/Muhamde21/sifttab'
+license=('MIT' 'Apache-2.0')
+depends=('gtk3' 'librsvg' 'webkit2gtk-4.1' 'xdg-utils')
+makedepends=('pkgconf' 'rust')
+source=(
+  "${pkgname}-${pkgver}.tar.gz::https://github.com/Muhamde21/sifttab/archive/refs/tags/v${pkgver}.tar.gz"
+  'sifttab.desktop'
+)
+sha256sums=(
+  '7f5c0ca7a5b8fe9e4989c0a6dbed4291e0a587df22a339723b38e46d067c8eaa'
+  '1457ec351d6fcc71ea2ecd6b2686a3ebbf30537bc54948724f24edb7c868f645'
+)
+
+prepare() {
+  cd "${srcdir}/${pkgname}-${pkgver}"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "${srcdir}/${pkgname}-${pkgver}"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release
+}
+
+package() {
+  cd "${srcdir}/${pkgname}-${pkgver}"
+
+  install -Dm755 'target/release/sifttab' "${pkgdir}/usr/bin/sifttab"
+  install -Dm644 'assets/lite-icon.svg' \
+    "${pkgdir}/usr/share/icons/hicolor/scalable/apps/sifttab.svg"
+  install -Dm644 "${srcdir}/sifttab.desktop" \
+    "${pkgdir}/usr/share/applications/sifttab.desktop"
+
+  install -Dm644 'LICENSE-MIT' \
+    "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE-MIT"
+  install -Dm644 'LICENSE-APACHE' \
+    "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE-APACHE"
+  install -Dm644 'README.md' \
+    "${pkgdir}/usr/share/doc/${pkgname}/README.md"
+  install -Dm644 'CHANGELOG.md' \
+    "${pkgdir}/usr/share/doc/${pkgname}/CHANGELOG.md"
+}

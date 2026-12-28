@@ -1,0 +1,20 @@
+pkgbase = sifttab
+	pkgdesc = Lightweight web browser built with Rust and WebKitGTK
+	pkgver = 0.5.4
+	pkgrel = 1
+	url = https://github.com/Muhamde21/sifttab
+	arch = x86_64
+	license = MIT
+	license = Apache-2.0
+	makedepends = pkgconf
+	makedepends = rust
+	depends = gtk3
+	depends = librsvg
+	depends = webkit2gtk-4.1
+	depends = xdg-utils
+	source = sifttab-0.5.4.tar.gz::https://github.com/Muhamde21/sifttab/archive/refs/tags/v0.5.4.tar.gz
+	source = sifttab.desktop
+	sha256sums = 7f5c0ca7a5b8fe9e4989c0a6dbed4291e0a587df22a339723b38e46d067c8eaa
+	sha256sums = 1457ec351d6fcc71ea2ecd6b2686a3ebbf30537bc54948724f24edb7c868f645
+
+pkgname = sifttab
