@@ -408,6 +408,82 @@ pub fn validate_import_path(
     Ok(path)
 }
 
+/// Returns `true` for blank/internal-error/data URLs that should never overwrite
+/// the tab's real address bar URL or be recorded in history.
+pub fn is_ephemeral_or_error_url(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    lower.is_empty()
+        || lower == "about:blank"
+        || lower.starts_with("data:")
+        || is_lite_page_origin(&lower, "error")
+}
+
+/// Percent-encodes a URL query component (UTF-8 safe).
+pub fn encode_query_component(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for b in raw.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char);
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+/// Decodes a percent-encoded URL query component (`+` treated as space).
+pub fn decode_query_component(encoded: &str) -> String {
+    let bytes = encoded.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(val) = u8::from_str_radix(hex, 16) {
+                    out.push(val);
+                    i += 3;
+                    continue;
+                }
+            }
+        } else if bytes[i] == b'+' {
+            out.push(b' ');
+            i += 1;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Builds a `lite://error` URI carrying the attempted URL and human-readable reason.
+pub fn build_error_page_url(attempted_url: &str, reason: &str) -> String {
+    format!(
+        "lite://error?url={}&reason={}",
+        encode_query_component(attempted_url),
+        encode_query_component(reason)
+    )
+}
+
+/// Extracts `(url, reason)` query parameters from a `lite://error?...` URI.
+pub fn parse_error_page_query(uri: &str) -> (String, String) {
+    let query = uri.split_once('?').map(|(_, q)| q).unwrap_or("");
+    let query = query.split('#').next().unwrap_or(query);
+    let mut url = String::new();
+    let mut reason = String::new();
+    for pair in query.split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            match k {
+                "url" => url = decode_query_component(v),
+                "reason" => reason = decode_query_component(v),
+                _ => {}
+            }
+        }
+    }
+    (url, reason)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -539,5 +615,20 @@ mod tests {
         assert!(!is_homograph_spoof("https://example.com?q=café"));
         assert!(!is_homograph_spoof("https://example.com#section-xn--test"));
         assert!(is_homograph_spoof("https://trusted.com@аpple.com/login"));
+    }
+
+    #[test]
+    fn error_page_url_roundtrip_and_ephemeral_filter() {
+        let orig = "https://example.invalid/path?a=1&b=two words";
+        let reason = "Host name could not be resolved.";
+        let err_uri = build_error_page_url(orig, reason);
+        assert!(is_ephemeral_or_error_url(&err_uri));
+        assert!(is_ephemeral_or_error_url("about:blank"));
+        assert!(is_ephemeral_or_error_url("http://lite.error/?url=x"));
+        assert!(is_ephemeral_or_error_url("data:text/html,hi"));
+        assert!(!is_ephemeral_or_error_url(orig));
+        let (parsed_url, parsed_reason) = parse_error_page_query(&err_uri);
+        assert_eq!(parsed_url, orig);
+        assert_eq!(parsed_reason, reason);
     }
 }

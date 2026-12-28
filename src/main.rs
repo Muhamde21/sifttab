@@ -90,10 +90,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Ok(a) => a,
         Err(err) => {
             log::error!("App::new failed: {err}");
+            #[cfg(windows)]
             show_error_dialog(
                 "SiftTab — WebView2 Error",
                 &format!(
                     "Failed to initialize WebView2 Runtime:\n{err}\n\nPlease install Microsoft Edge WebView2 Runtime (Evergreen):\nhttps://developer.microsoft.com/en-us/microsoft-edge/webview2/"
+                ),
+            );
+            #[cfg(not(windows))]
+            show_error_dialog(
+                "SiftTab — WebKitGTK Error",
+                &format!(
+                    "Failed to initialize WebKitGTK:\n{err}\n\nEnsure WebKitGTK 4.1 and GTK 3 are installed and a graphical display (DISPLAY or WAYLAND_DISPLAY) is available.\nOn Ubuntu/Debian: sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0\nOn Fedora: sudo dnf install webkit2gtk4.1 gtk3"
                 ),
             );
             return Err(err.into());

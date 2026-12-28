@@ -2,6 +2,21 @@
 
 All notable changes to **SiftTab** are documented here.
 
+## [0.5.1] - 2026-12-28
+### Added
+- **Redesigned Start Page & seasonal holiday theme (`ui/newtab.html`, `ui/index.html`, `ui/app.js`):** cleaner hero card, quick-links grid, keyboard shortcut bar, subtle `🎄` badge in the top chrome, and GPU-only CSS falling snow active automatically Dec 20 – Jan 2 (with Snow On/Off toggle and `prefers-reduced-motion` support; 0 canvas, 0 rAF).
+- **Complete Arabic UI translations (`ui/app.js`):** full EN/AR `I18N` dictionary for toolbar, menus, downloads, permissions, and all 20 v0.5.0 tab management actions.
+- **Visible Reading List toolbar button (`ui/index.html`, `ui/app.js`):** added `#reading-list-btn` wired to `toggle_reading_list`.
+- **Roadmap (`docs/roadmap-to-v1.md`)** updated with published `v0.4.8` and `v0.5.0` status.
+
+### Fixed
+- **Linux startup error message (`src/main.rs`):** separated Windows `WebView2` error dialog from Linux `WebKitGTK 4.1` error output with `apt`/`dnf` install guidance.
+- **Back/Forward address bar sync (`src/app.rs`, `src/webview2_ext.rs`):** added `pageshow`/`popstate`/`hashchange`/`pushState`/`replaceState` hooks, `PageLoadEvent`, and WebView2 `SourceChanged`.
+- **Inline error page (`src/ipc.rs`, `src/app.rs`, `src/webview2_ext.rs`):** replaced blank `about:blank` failure screens with `lite://error` preserving the attempted URL and a **Try again** button.
+
+### Removed
+- Removed ~157 lines of dead inline `#dl-popup` HTML/CSS/JS in `ui/index.html` and `ui/app.js` (superseded by floating `ui/dl_popup.html`).
+
 ## [0.5.0] - 2026-12-27
 ### Added
 - Added 20 tab tools to the tab context menu: duplicate; move first/last; close tabs to the right, others, same site, duplicates, group, or other groups; reload/mute/unmute a group; sleep all other tabs; close sleeping or unpinned tabs; pin/unpin all tabs; sort by title/site; reverse tab order; and group tabs by site.

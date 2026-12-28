@@ -3,92 +3,405 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>New Tab</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src http: https: data:;" />
+  <title>SiftTab</title>
   <style>
     /*__TOKENS__*/
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
+    :root {
+      --nt-accent: var(--accent);
+      --nt-warm: #d4a44a;
+      --nt-festive: #c8444b;
+      --nt-pine: #1a5c49;
+    }
+    html, body {
       min-height: 100vh;
+      overflow-x: hidden;
+    }
+    body {
+      position: relative;
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      background: var(--bg);
+      padding: 28px 20px 24px;
+      background:
+        radial-gradient(640px 360px at 50% 18%, rgba(18, 165, 148, 0.14), transparent 70%),
+        var(--bg);
       color: var(--fg);
       font-family: var(--font-sans);
-      padding: var(--sp-4);
     }
+    body.holiday {
+      background:
+        radial-gradient(560px 320px at 18% 12%, rgba(200, 68, 75, 0.12), transparent 68%),
+        radial-gradient(560px 320px at 82% 16%, rgba(212, 164, 74, 0.11), transparent 68%),
+        radial-gradient(720px 420px at 50% 85%, rgba(26, 92, 73, 0.16), transparent 72%),
+        var(--bg);
+    }
+    html[data-theme="light"] body.holiday {
+      background:
+        radial-gradient(560px 320px at 18% 12%, rgba(200, 68, 75, 0.08), transparent 68%),
+        radial-gradient(560px 320px at 82% 16%, rgba(212, 164, 74, 0.09), transparent 68%),
+        radial-gradient(720px 420px at 50% 85%, rgba(26, 92, 73, 0.08), transparent 72%),
+        var(--bg);
+    }
+
+    /* Ultra-light GPU-only CSS snow (0 canvas, 0 rAF, ~0 MB RAM) */
+    .snow-layer {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      overflow: hidden;
+      z-index: 0;
+      display: none;
+    }
+    body.holiday:not(.no-snow) .snow-layer { display: block; }
+    .flake {
+      position: absolute;
+      top: -12px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.72);
+      will-change: transform;
+      animation: snowfall var(--dur, 12s) linear var(--delay, 0s) infinite;
+    }
+    html[data-theme="light"] .flake {
+      background: rgba(15, 143, 128, 0.24);
+    }
+    @keyframes snowfall {
+      0% { transform: translate3d(0, -10px, 0); opacity: 0; }
+      10% { opacity: 0.9; }
+      85% { opacity: 0.7; }
+      100% { transform: translate3d(var(--drift, 24px), 104vh, 0); opacity: 0; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .snow-layer { display: none !important; }
+    }
+
+    /* Subtle festive corner toggle */
+    .snow-toggle {
+      position: fixed;
+      top: 14px;
+      right: 14px;
+      z-index: 3;
+      display: none;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+      font-size: 12px;
+      cursor: pointer;
+      transition: border-color 140ms ease, color 140ms ease;
+    }
+    body.holiday .snow-toggle { display: inline-flex; }
+    .snow-toggle:hover { border-color: var(--nt-warm); color: var(--fg); }
+
+    .hero {
+      position: relative;
+      z-index: 1;
+      width: 100%;
+      max-width: 680px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      padding: 36px 28px 28px;
+      border-radius: 20px;
+      background: color-mix(in srgb, var(--surface) 84%, transparent);
+      border: 1px solid var(--border);
+    }
+    body.holiday .hero {
+      border-color: color-mix(in srgb, var(--nt-warm) 32%, var(--border));
+    }
+
+    .holiday-pill {
+      display: none;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 12px;
+      margin-bottom: 14px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      color: #f7d996;
+      background: linear-gradient(90deg, rgba(200, 68, 75, 0.22), rgba(26, 92, 73, 0.28));
+      border: 1px solid rgba(212, 164, 74, 0.35);
+    }
+    html[data-theme="light"] .holiday-pill {
+      color: #8a2429;
+      background: linear-gradient(90deg, rgba(200, 68, 75, 0.12), rgba(26, 92, 73, 0.12));
+    }
+    body.holiday .holiday-pill { display: inline-flex; }
+
     .brand {
       display: flex;
       align-items: center;
-      gap: var(--sp-2);
-      font-size: 28px;
-      font-weight: 600;
-      letter-spacing: -0.4px;
-      margin-bottom: var(--sp-4);
+      gap: 12px;
+      margin-bottom: 6px;
+    }
+    .brand-icon {
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      display: grid;
+      place-items: center;
+      background: linear-gradient(145deg, rgba(18, 165, 148, 0.22), rgba(18, 165, 148, 0.08));
+      border: 1px solid rgba(18, 165, 148, 0.38);
       color: var(--accent);
     }
+    body.holiday .brand-icon {
+      background: linear-gradient(145deg, rgba(200, 68, 75, 0.2), rgba(26, 92, 73, 0.24));
+      border-color: rgba(212, 164, 74, 0.45);
+      color: #e8b85c;
+    }
+    .brand-title {
+      font-size: 32px;
+      font-weight: 700;
+      letter-spacing: -0.6px;
+      color: var(--fg);
+    }
+    .tagline {
+      font-size: 13px;
+      color: var(--muted);
+      margin-bottom: 22px;
+    }
+
     .search-box {
       width: 100%;
-      max-width: 540px;
+      max-width: 560px;
       display: flex;
-      gap: var(--sp-2);
-    }
-    input {
-      flex: 1;
-      height: 40px;
-      padding: 0 var(--sp-3);
-      border-radius: var(--radius-md);
+      align-items: center;
+      gap: 8px;
+      padding: 6px 6px 6px 14px;
+      border-radius: 14px;
       border: 1px solid var(--border);
-      background: var(--surface);
+      background: var(--bg);
+      transition: border-color 140ms ease;
+    }
+    .search-box:focus-within {
+      border-color: var(--accent);
+    }
+    body.holiday .search-box:focus-within {
+      border-color: var(--nt-warm);
+    }
+    .search-icon {
+      color: var(--muted);
+      flex-shrink: 0;
+    }
+    .search-box input {
+      flex: 1;
+      min-width: 0;
+      height: 36px;
+      border: none;
+      background: transparent;
       color: var(--fg);
       font-family: var(--font-sans);
       font-size: 14px;
       outline: none;
     }
-    input:focus { border-color: var(--accent); }
-    button {
-      height: 40px;
-      padding: 0 var(--sp-4);
-      border-radius: var(--radius-md);
-      border: 1px solid var(--accent);
+    .search-box button {
+      height: 36px;
+      padding: 0 18px;
+      border-radius: 10px;
+      border: none;
       background: var(--accent);
       color: var(--accent-fg);
       font-family: var(--font-sans);
-      font-size: 14px;
+      font-size: 13px;
       font-weight: 600;
       cursor: pointer;
+      flex-shrink: 0;
     }
-    .hint {
-      margin-top: var(--sp-3);
+    body.holiday .search-box button {
+      background: linear-gradient(135deg, #c8444b, #a93239);
+      color: #fff8ee;
+    }
+
+    .quick-grid {
+      width: 100%;
+      max-width: 560px;
+      margin-top: 20px;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 8px;
+    }
+    @media (max-width: 520px) {
+      .quick-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .hero { padding: 26px 16px 20px; }
+    }
+    .chip {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 9px 10px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--fg);
+      text-decoration: none;
       font-size: 12px;
+      font-weight: 500;
+      transition: border-color 140ms ease, transform 140ms ease;
+    }
+    .chip:hover {
+      border-color: var(--accent);
+      transform: translateY(-1px);
+    }
+    body.holiday .chip:hover {
+      border-color: var(--nt-warm);
+    }
+
+    .shortcuts {
+      margin-top: 20px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 8px 12px;
+      font-size: 11px;
       color: var(--muted);
     }
+    kbd {
+      padding: 2px 5px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      font-family: inherit;
+      font-size: 10.5px;
+      color: var(--fg);
+    }
+
+    .footer {
+      position: relative;
+      z-index: 1;
+      margin-top: 16px;
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 8px;
+    }
+    .footer a {
+      color: var(--accent);
+      text-decoration: none;
+    }
+    .footer a:hover { text-decoration: underline; }
+    body.holiday .footer a { color: #e8b85c; }
+    html[data-theme="light"] body.holiday .footer a { color: #9c3036; }
   </style>
 </head>
 <body>
-  <div class="brand">
-    <svg width="24" height="24" viewBox="0 0 16 16">
-      <rect x="2" y="2" width="12" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/>
-      <path d="M5.5 5v6h5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-    </svg>
-    <span>SiftTab</span>
+  <div class="snow-layer" id="snow" aria-hidden="true">
+    <span class="flake" style="left:4%;width:4px;height:4px;--dur:11s;--delay:-2s;--drift:18px"></span>
+    <span class="flake" style="left:12%;width:3px;height:3px;--dur:14s;--delay:-7s;--drift:-14px"></span>
+    <span class="flake" style="left:21%;width:5px;height:5px;--dur:10s;--delay:-4s;--drift:22px"></span>
+    <span class="flake" style="left:30%;width:3px;height:3px;--dur:16s;--delay:-10s;--drift:-18px"></span>
+    <span class="flake" style="left:39%;width:4px;height:4px;--dur:12s;--delay:-1s;--drift:16px"></span>
+    <span class="flake" style="left:48%;width:3px;height:3px;--dur:15s;--delay:-8s;--drift:-20px"></span>
+    <span class="flake" style="left:57%;width:5px;height:5px;--dur:11.5s;--delay:-5s;--drift:24px"></span>
+    <span class="flake" style="left:66%;width:3px;height:3px;--dur:13.5s;--delay:-11s;--drift:-15px"></span>
+    <span class="flake" style="left:75%;width:4px;height:4px;--dur:12.5s;--delay:-3s;--drift:20px"></span>
+    <span class="flake" style="left:84%;width:3px;height:3px;--dur:15.5s;--delay:-9s;--drift:-16px"></span>
+    <span class="flake" style="left:92%;width:5px;height:5px;--dur:10.8s;--delay:-6s;--drift:14px"></span>
+    <span class="flake" style="left:97%;width:3px;height:3px;--dur:14.2s;--delay:-12s;--drift:-12px"></span>
   </div>
-  <form class="search-box" id="f">
-    <input id="q" type="text" placeholder="Search or enter web address..." autofocus autocomplete="off" />
-    <button type="submit">Go</button>
-  </form>
-  <p class="hint">Ctrl+T New Tab &middot; Ctrl+W Close &middot; Ctrl+L Address Bar &middot; Ctrl+D Bookmark &middot; Ctrl+J Downloads</p>
-  <p class="hint">Search results provided by <a href="https://duckduckgo.com" style="color:var(--accent);text-decoration:none;">DuckDuckGo</a> &middot; <a href="lite://about" style="color:var(--muted);text-decoration:none;">About &amp; Licenses</a></p>
+
+  <button type="button" class="snow-toggle" id="snow-toggle" title="Toggle snow">
+    <span>❄</span><span id="snow-label">Snow On</span>
+  </button>
+
+  <main class="hero">
+    <div class="holiday-pill"><span>🎄</span><span>Happy Holidays &middot; أعياد سعيدة</span></div>
+    <div class="brand">
+      <div class="brand-icon" aria-hidden="true">
+        <svg width="24" height="24" viewBox="0 0 16 16">
+          <rect x="2" y="2" width="12" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/>
+          <path d="M5.5 5v6h5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </div>
+      <span class="brand-title">SiftTab</span>
+    </div>
+    <p class="tagline">Fast, quiet, low-RAM browsing</p>
+
+    <form class="search-box" id="f">
+      <svg class="search-icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+        <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+        <path d="M10.4 10.4L13.5 13.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+      </svg>
+      <input id="q" type="text" placeholder="Search the web or enter an address..." autofocus autocomplete="off" />
+      <button type="submit">Go</button>
+    </form>
+
+    <nav class="quick-grid" aria-label="Quick links">
+      <a class="chip" href="https://github.com">GitHub</a>
+      <a class="chip" href="https://www.wikipedia.org">Wikipedia</a>
+      <a class="chip" href="https://www.youtube.com">YouTube</a>
+      <a class="chip" href="https://duckduckgo.com">DuckDuckGo</a>
+      <a class="chip" href="lite://workspaces">Workspaces</a>
+      <a class="chip" href="lite://downloads">Downloads</a>
+      <a class="chip" href="lite://reading-list">Reading List</a>
+      <a class="chip" href="lite://settings">Settings</a>
+    </nav>
+
+    <div class="shortcuts">
+      <span><kbd>Ctrl+T</kbd> New Tab</span>
+      <span><kbd>Ctrl+Shift+N</kbd> Private</span>
+      <span><kbd>Ctrl+L</kbd> Address</span>
+      <span><kbd>Ctrl+D</kbd> Bookmark</span>
+      <span><kbd>Ctrl+J</kbd> Downloads</span>
+      <span><kbd>Ctrl+K</kbd> Switch</span>
+      <span><kbd>F10</kbd> Zen Mode</span>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <span>Search via <a href="https://duckduckgo.com">DuckDuckGo</a></span>
+    <span>&middot;</span>
+    <a href="lite://stats">RAM Stats</a>
+    <span>&middot;</span>
+    <a href="lite://about">About &amp; Licenses</a>
+  </footer>
+
   <script>
-    document.getElementById("f").addEventListener("submit", function (e) {
-      e.preventDefault();
-      var v = document.getElementById("q").value.trim();
-      if (!v) return;
-      if (/^https?:\/\//i.test(v)) location.href = v;
-      else if (!v.includes(" ") && v.includes(".")) location.href = "https://" + v;
-      else location.href = "https://duckduckgo.com/?q=" + encodeURIComponent(v);
-    });
+    (function () {
+      var now = new Date();
+      var m = now.getMonth() + 1;
+      var d = now.getDate();
+      var isHoliday = (m === 12 && d >= 20) || (m === 1 && d <= 2);
+      if (isHoliday) {
+        document.body.classList.add("holiday");
+      }
+
+      var snowBtn = document.getElementById("snow-toggle");
+      var snowLabel = document.getElementById("snow-label");
+      var savedOff = false;
+      try { savedOff = localStorage.getItem("sift_snow_off") === "1"; } catch (_) {}
+      function applySnow(off) {
+        document.body.classList.toggle("no-snow", off);
+        if (snowLabel) snowLabel.textContent = off ? "Snow Off" : "Snow On";
+      }
+      applySnow(savedOff);
+      if (snowBtn) {
+        snowBtn.addEventListener("click", function () {
+          savedOff = !savedOff;
+          try { localStorage.setItem("sift_snow_off", savedOff ? "1" : "0"); } catch (_) {}
+          applySnow(savedOff);
+        });
+      }
+
+      document.getElementById("f").addEventListener("submit", function (e) {
+        e.preventDefault();
+        var v = document.getElementById("q").value.trim();
+        if (!v) return;
+        if (/^(https?|lite):\/\//i.test(v)) location.href = v;
+        else if (/^(localhost(:\d+)?|\[::1\](:\d+)?|[a-z0-9.-]+:\d+)(\/|$|\?|#)/i.test(v)) location.href = "http://" + v;
+        else if (!v.includes(" ") && v.includes(".")) location.href = "https://" + v;
+        else location.href = "https://duckduckgo.com/?q=" + encodeURIComponent(v);
+      });
+    })();
   </script>
 </body>
 </html>

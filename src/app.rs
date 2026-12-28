@@ -11,7 +11,7 @@ use wry::WebViewBuilderExtWindows;
 use wry::{
     dpi::{LogicalPosition as WryPos, LogicalSize as WrySize, Position, Size},
     http::{header::CONTENT_TYPE, Response},
-    Rect, WebContext, WebView, WebViewBuilder,
+    PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder,
 };
 
 use crate::adblock::{self, Adblocker};
@@ -474,6 +474,19 @@ impl App {
                     }
                 });
                 window.addEventListener("load", sendMeta);
+                window.addEventListener("pageshow", sendMeta);
+                window.addEventListener("popstate", sendMeta);
+                window.addEventListener("hashchange", sendMeta);
+                for (const fnName of ["pushState", "replaceState"]) {
+                    const orig = history[fnName];
+                    if (typeof orig === "function") {
+                        history[fnName] = function(...args) {
+                            const res = orig.apply(this, args);
+                            setTimeout(sendMeta, 0);
+                            return res;
+                        };
+                    }
+                }
                 window.addEventListener("keydown", (e) => {
                     const internalPage = location.protocol === "lite:" ||
                         ((location.protocol === "http:" || location.protocol === "https:") &&
@@ -535,7 +548,10 @@ impl App {
             .with_custom_protocol("lite".into(), move |_webview_id, req| {
                 let uri = req.uri().to_string();
                 let body = if let Ok(c) = lite_cache.read() {
-                    if uri.contains("newtab") {
+                    if uri.contains("error") {
+                        let (target_url, reason) = crate::ipc::parse_error_page_query(&uri);
+                        render_error_html(&target_url, &reason).into_bytes()
+                    } else if uri.contains("newtab") {
                         if c.dark_mode {
                             c.newtab_dark.clone()
                         } else {
@@ -591,6 +607,24 @@ impl App {
             .with_visible(visible)
             .with_background_color(webview2_ext::theme_background_rgba(self.dark_mode))
             .with_initialization_script(init_script)
+            .with_on_page_load_handler({
+                let load_proxy = self.proxy.clone();
+                move |event, url| {
+                    if matches!(event, PageLoadEvent::Started | PageLoadEvent::Finished)
+                        && !crate::ipc::is_ephemeral_or_error_url(&url)
+                    {
+                        let _ = load_proxy.send_event(UserEvent::PageMessage {
+                            tab_id: id,
+                            sender_uri: url.clone(),
+                            msg: PageToRust::PageMeta {
+                                title: String::new(),
+                                url,
+                                favicon: None,
+                            },
+                        });
+                    }
+                }
+            })
             .with_ipc_handler(move |req| {
                 if req.body().len() > 32 * 1024 {
                     log::warn!(
@@ -628,6 +662,7 @@ impl App {
         webview2_ext::set_default_background(&view, self.dark_mode);
         webview2_ext::apply_webview_settings(&view);
         webview2_ext::attach_navigation_guard(&view);
+        webview2_ext::attach_navigation_events(&view, id, self.proxy.clone());
         webview2_ext::attach_accelerator_guard(&view, id, self.proxy.clone());
         webview2_ext::attach_permission_handler(&view, id, self.proxy.clone());
         webview2_ext::attach_audio_listener(&view, id, self.proxy.clone());
@@ -1230,8 +1265,16 @@ impl App {
                 }
             }
             UiToRust::Reload => {
-                if let Some(view) = self.tab_manager.active().and_then(|t| t.view.as_ref()) {
-                    let _ = view.evaluate_script("location.reload()");
+                if let Some(active) = self.tab_manager.active() {
+                    if let Some(view) = active.view.as_ref() {
+                        if active.title == ERROR_PAGE_TITLE
+                            && crate::ipc::is_safe_navigation_url(&active.url)
+                        {
+                            let _ = view.load_url(&active.url);
+                        } else {
+                            let _ = view.evaluate_script("location.reload()");
+                        }
+                    }
                 }
             }
             UiToRust::FocusAddress => self.focus_address_bar(),
@@ -1306,7 +1349,9 @@ impl App {
                     if !bounded_title.is_empty() {
                         tab.title = bounded_title.clone();
                     }
+                    let ephemeral = crate::ipc::is_ephemeral_or_error_url(&bounded_url);
                     let url_trusted = !bounded_url.is_empty()
+                        && !ephemeral
                         && is_page_meta_url_trusted(sender_uri, &bounded_url);
                     if url_trusted {
                         tab.url = bounded_url.clone();
@@ -3175,6 +3220,46 @@ impl App {
                 .evaluate_script(&format!("window.__onRustMessage({json});"));
         }
     }
+}
+
+const ERROR_PAGE_TITLE: &str = "Can't reach this page";
+
+fn render_error_html(attempted_url: &str, reason: &str) -> String {
+    let safe_reason = if reason.trim().is_empty() {
+        "This site could not be reached. Check the address or your internet connection."
+    } else {
+        reason.trim()
+    };
+    let esc_url = escape_html(attempted_url);
+    let esc_reason = escape_html(safe_reason);
+    let retry_btn = if crate::ipc::is_allowed_external_new_tab(attempted_url) {
+        format!("<a class='btn primary' href='{esc_url}'>Try again</a>")
+    } else {
+        String::new()
+    };
+    format!(
+        "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>\
+        <title>{ERROR_PAGE_TITLE}</title>\
+        <style>\
+        body{{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;\
+        background:#16181d;color:#eef1f5;font-family:system-ui,'Segoe UI',sans-serif;padding:24px;box-sizing:border-box;}}\
+        .card{{max-width:520px;width:100%;background:#1e222a;border:1px solid #303642;border-radius:12px;padding:28px 32px;}}\
+        h1{{margin:0 0 10px;font-size:22px;font-weight:650;}}\
+        .reason{{margin:0 0 14px;color:#b2bac7;line-height:1.5;font-size:14px;}}\
+        .url{{display:block;padding:10px 12px;border-radius:8px;background:#12151a;border:1px solid #2b313c;\
+        color:#8ecae6;font-family:ui-monospace,Consolas,monospace;font-size:12px;word-break:break-all;margin-bottom:20px;}}\
+        .actions{{display:flex;gap:10px;flex-wrap:wrap;}}\
+        .btn{{display:inline-block;padding:9px 18px;border-radius:8px;text-decoration:none;font-weight:600;font-size:13px;\
+        background:#2b313c;color:#eef1f5;border:1px solid #3a4250;}}\
+        .btn.primary{{background:#12a594;color:#061614;border-color:#12a594;}}\
+        </style></head><body>\
+        <div class='card'>\
+        <h1>{ERROR_PAGE_TITLE}</h1>\
+        <p class='reason'>{esc_reason}</p>\
+        <code class='url'>{esc_url}</code>\
+        <div class='actions'>{retry_btn}<a class='btn' href='lite://newtab'>New Tab</a></div>\
+        </div></body></html>"
+    )
 }
 
 fn render_diagnostics_html(

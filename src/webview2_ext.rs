@@ -26,7 +26,12 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ, COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION,
     COREWEBVIEW2_PERMISSION_KIND_MICROPHONE, COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS,
     COREWEBVIEW2_PERMISSION_STATE_ALLOW, COREWEBVIEW2_PERMISSION_STATE_DENY,
-    COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BALANCED, COREWEBVIEW2_WEB_RESOURCE_CONTEXT,
+    COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BALANCED, COREWEBVIEW2_WEB_ERROR_STATUS,
+    COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT,
+    COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_RESET, COREWEBVIEW2_WEB_ERROR_STATUS_DISCONNECTED,
+    COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED,
+    COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED, COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT,
     COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
     COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE,
     COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT,
@@ -36,7 +41,8 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
 use webview2_com::{
     take_pwstr, AcceleratorKeyPressedEventHandler, DownloadStartingEventHandler,
     GetCookiesCompletedHandler, IsDocumentPlayingAudioChangedEventHandler,
-    NavigationStartingEventHandler, PermissionRequestedEventHandler, StateChangedEventHandler,
+    NavigationCompletedEventHandler, NavigationStartingEventHandler,
+    PermissionRequestedEventHandler, SourceChangedEventHandler, StateChangedEventHandler,
     TrySuspendCompletedHandler, WebResourceRequestedEventHandler,
 };
 use windows_core::{w, Interface, HSTRING, PWSTR};
@@ -623,6 +629,89 @@ pub fn attach_navigation_guard(view: &WebView) {
     }
 }
 
+fn web_error_status_message(status: COREWEBVIEW2_WEB_ERROR_STATUS) -> &'static str {
+    if status == COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED {
+        "The server's DNS address could not be found."
+    } else if status == COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT {
+        "Could not connect to the server (connection refused or unreachable)."
+    } else if status == COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT {
+        "The connection timed out before the server responded."
+    } else if status == COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_RESET {
+        "The connection was reset by the server."
+    } else if status == COREWEBVIEW2_WEB_ERROR_STATUS_DISCONNECTED {
+        "You appear to be offline or disconnected from the network."
+    } else {
+        "This page failed to load."
+    }
+}
+
+/// Syncs `tab.url` on native `SourceChanged` (Back/Forward, redirects, `pushState`)
+/// and replaces failed HTTP(S) navigations with `lite://error` instead of `about:blank`.
+pub fn attach_navigation_events(view: &WebView, tab_id: u32, proxy: EventLoopProxy<UserEvent>) {
+    let Some(core) = core_webview2(view) else {
+        return;
+    };
+
+    let src_proxy = proxy;
+    let source_handler = SourceChangedEventHandler::create(Box::new(move |sender, _args| {
+        let Some(core) = sender.as_ref() else {
+            return Ok(());
+        };
+        let mut uri_ptr = PWSTR::null();
+        if unsafe { core.Source(&mut uri_ptr) }.is_ok() {
+            let uri = take_pwstr(uri_ptr);
+            if !crate::ipc::is_ephemeral_or_error_url(&uri) {
+                let _ = src_proxy.send_event(UserEvent::PageMessage {
+                    tab_id,
+                    sender_uri: uri.clone(),
+                    msg: crate::ipc::PageToRust::PageMeta {
+                        title: String::new(),
+                        url: uri,
+                        favicon: None,
+                    },
+                });
+            }
+        }
+        Ok(())
+    }));
+    let mut src_tok = 0i64;
+    unsafe {
+        let _ = core.add_SourceChanged(&source_handler, &mut src_tok);
+    }
+
+    let nav_handler = NavigationCompletedEventHandler::create(Box::new(move |sender, args| {
+        let (Some(core), Some(args)) = (sender.as_ref(), args.as_ref()) else {
+            return Ok(());
+        };
+        let mut ok = windows_core::BOOL(1);
+        if unsafe { args.IsSuccess(&mut ok) }.is_err() || ok.as_bool() {
+            return Ok(());
+        }
+        let mut status = COREWEBVIEW2_WEB_ERROR_STATUS(0);
+        let _ = unsafe { args.WebErrorStatus(&mut status) };
+        if status == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED {
+            return Ok(());
+        }
+        let mut uri_ptr = PWSTR::null();
+        if unsafe { core.Source(&mut uri_ptr) }.is_ok() {
+            let uri = take_pwstr(uri_ptr);
+            if !crate::ipc::is_ephemeral_or_error_url(&uri)
+                && crate::ipc::is_allowed_external_new_tab(&uri)
+            {
+                let err_url =
+                    crate::ipc::build_error_page_url(&uri, web_error_status_message(status));
+                let err_h = HSTRING::from(err_url);
+                let _ = unsafe { core.Navigate(&err_h) };
+            }
+        }
+        Ok(())
+    }));
+    let mut nav_tok = 0i64;
+    unsafe {
+        let _ = core.add_NavigationCompleted(&nav_handler, &mut nav_tok);
+    }
+}
+
 struct PendingPermission {
     args: ICoreWebView2PermissionRequestedEventArgs,
     deferral: ICoreWebView2Deferral,
@@ -903,6 +992,13 @@ mod platform_linux {
     }
 
     pub fn attach_navigation_guard(_view: &WebView) {}
+
+    pub fn attach_navigation_events(
+        _view: &WebView,
+        _tab_id: u32,
+        _proxy: EventLoopProxy<UserEvent>,
+    ) {
+    }
 
     pub fn attach_permission_handler(
         _view: &WebView,

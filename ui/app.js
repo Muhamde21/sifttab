@@ -6,6 +6,7 @@
   const permText = document.getElementById("perm-text");
   const permAllow = document.getElementById("perm-allow");
   const permDeny = document.getElementById("perm-deny");
+  const readingListBtn = document.getElementById("reading-list-btn");
   const trimBtn = document.getElementById("trim-btn");
   const pdfBtn = document.getElementById("pdf-btn");
   const dlToast = document.getElementById("dl-toast");
@@ -15,113 +16,274 @@
   const qsInput = document.getElementById("qs-input");
   const updatePill = document.getElementById("update-pill");
   const bookmarksBar = document.getElementById("bookmarks-bar");
-  const dlPopup = document.getElementById("dl-popup");
-  const dlpList = document.getElementById("dlp-list");
-  const dlpFolder = document.getElementById("dlp-folder");
-  const dlpAll = document.getElementById("dlp-all");
-  const dlpClose = document.getElementById("dlp-close");
-  let dlPollTimer = null;
 
-  function formatBytesShort(n) {
-    if (!n || n <= 0) return "0 B";
-    if (n < 1024) return n + " B";
-    if (n < 1048576) return (n / 1024).toFixed(1) + " KB";
-    if (n < 1073741824) return (n / 1048576).toFixed(1) + " MB";
-    return (n / 1073741824).toFixed(2) + " GB";
+  const I18N = {
+    en: {
+      new_tab: "New Tab",
+      new_tab_title: "New Tab (Ctrl+T)",
+      private_tab_title: "New Private Tab (Ctrl+Shift+N)",
+      back_title: "Back (Alt+Left)",
+      back_label: "Back",
+      fwd_title: "Forward (Alt+Right)",
+      fwd_label: "Forward",
+      reload_title: "Reload (F5)",
+      reload_label: "Reload",
+      sec_title: "Connection security",
+      addr_placeholder: "Search or enter web address",
+      bookmark_title: "Bookmark (Ctrl+D)",
+      bookmark_label: "Bookmark",
+      find_placeholder: "Find...",
+      close: "Close",
+      close_esc: "Close (Esc)",
+      adblock_title: "Blocked requests (click to toggle whitelist)",
+      adblock_off: "Off",
+      heavy: "Heavy",
+      heavy_title: "Active pages exceed memory budget",
+      ram_prefix: "RAM: ",
+      ram_measuring: "RAM: --",
+      ram_measuring_title: "Measuring memory...",
+      downloads: "Downloads",
+      downloads_title: "Downloads (Ctrl+J — lite://downloads)",
+      dl_toast_title: "Click to open Downloads (Ctrl+J)",
+      dl_folder_title: "Open Downloads folder",
+      dl_all: "All",
+      dl_all_title: "Open full Downloads page (Ctrl+J)",
+      dl_empty: "No recent downloads",
+      dl_fallback: "Download",
+      dl_open_file: "Open file",
+      dl_folder: "Folder",
+      dl_removed: "Removed",
+      reading_list_title: "Add to Reading List",
+      trim_title: "Free RAM Now (Sleep background tabs)",
+      trim_label: "Free RAM",
+      pdf_title: "Save Page as PDF",
+      pdf_label: "Save PDF",
+      settings_title: "Settings (lite://settings)",
+      settings_label: "Settings",
+      theme_title: "Toggle Light/Dark theme",
+      theme_label: "Toggle Theme",
+      allow: "Allow",
+      deny: "Deny",
+      perm_site: "This site",
+      perm_kind: "permission",
+      perm_requests: "{origin} requests {kind}",
+      qs_placeholder: "Quick jump to tab or URL (Esc to close)...",
+      update: "Update",
+      updating: "Updating...",
+      update_downloading: "Downloading & verifying update (auto-restarts)...",
+      update_open_releases: "Open Releases",
+      update_available: "New version {ver} available",
+      update_skip_title: "Don't remind for this version",
+      close_tab_title: "Close Tab (Ctrl+W)",
+      close_tab_label: "Close Tab",
+      mute_tab: "Mute tab",
+      unmute_tab: "Unmute tab",
+      state_sleeping: "Sleeping",
+      state_suspended: "Suspended",
+      state_protected: "Audio/Protected",
+      est_ram: "Est. RAM",
+      est_ram_low: "Low",
+      group_tag_title: "Click to collapse/expand group '{g}' (Right-click to sleep group)",
+      group_label: "Group: {g}",
+      ctx_pin: "Pin Tab",
+      ctx_unpin: "Unpin Tab",
+      ctx_mute: "Mute Tab",
+      ctx_unmute: "Unmute Tab",
+      ctx_duplicate: "Duplicate Tab",
+      ctx_move_first: "Move Tab to First",
+      ctx_move_last: "Move Tab to Last",
+      ctx_close_right: "Close Tabs to the Right",
+      ctx_close_others: "Close Other Tabs",
+      ctx_close_site: "Close Tabs from This Site",
+      ctx_close_duplicates: "Close Duplicate Tabs",
+      ctx_never_sleep: "Never Sleep This Site",
+      ctx_clear_group: "Clear Group",
+      ctx_expand_group: "Expand Group: {g}",
+      ctx_collapse_group: "Collapse Group: {g}",
+      ctx_sleep_group: "Sleep Group: {g}",
+      ctx_close_group: "Close Group: {g}",
+      ctx_close_other_groups: "Close Other Groups",
+      ctx_reload_group: "Reload Group",
+      ctx_mute_group: "Mute Group",
+      ctx_unmute_group: "Unmute Group",
+      ctx_sleep_others: "Sleep All Other Tabs",
+      ctx_close_sleeping: "Close All Sleeping Tabs",
+      ctx_close_unpinned: "Close All Unpinned Tabs",
+      ctx_pin_all: "Pin All Tabs",
+      ctx_unpin_all: "Unpin All Tabs",
+      ctx_sort_title: "Sort Tabs by Title",
+      ctx_sort_site: "Sort Tabs by Site",
+      ctx_reverse: "Reverse Tab Order",
+      ctx_group_site: "Group Tabs by Site",
+    },
+    ar: {
+      new_tab: "علامة تبويب جديدة",
+      new_tab_title: "علامة تبويب جديدة (Ctrl+T)",
+      private_tab_title: "تبويب خاص جديد (Ctrl+Shift+N)",
+      back_title: "رجوع (Alt+Left)",
+      back_label: "رجوع",
+      fwd_title: "تقدم (Alt+Right)",
+      fwd_label: "تقدم",
+      reload_title: "إعادة تحميل (F5)",
+      reload_label: "إعادة تحميل",
+      sec_title: "أمان الاتصال",
+      addr_placeholder: "ابحث أو أدخل عنوان الموقع",
+      bookmark_title: "إشارة مرجعية (Ctrl+D)",
+      bookmark_label: "إشارة مرجعية",
+      find_placeholder: "بحث في الصفحة...",
+      close: "إغلاق",
+      close_esc: "إغلاق (Esc)",
+      adblock_title: "الطلبات المحجوبة (انقر لتبديل الاستثناء)",
+      adblock_off: "متوقف",
+      heavy: "مرتفع",
+      heavy_title: "الصفحات النشطة تتجاوز حد الذاكرة",
+      ram_prefix: "الذاكرة: ",
+      ram_measuring: "الذاكرة: --",
+      ram_measuring_title: "جاري قياس الذاكرة...",
+      downloads: "التنزيلات",
+      downloads_title: "التنزيلات (Ctrl+J — lite://downloads)",
+      dl_toast_title: "انقر لفتح التنزيلات (Ctrl+J)",
+      dl_folder_title: "فتح مجلد التنزيلات",
+      dl_all: "الكل",
+      dl_all_title: "فتح صفحة التنزيلات الكاملة (Ctrl+J)",
+      dl_empty: "لا توجد تنزيلات حديثة",
+      dl_fallback: "تنزيل",
+      dl_open_file: "فتح الملف",
+      dl_folder: "المجلد",
+      dl_removed: "تمت الإزالة",
+      reading_list_title: "إضافة إلى قائمة القراءة",
+      trim_title: "تحرير الذاكرة الآن (إسبات التبويبات الخلفية)",
+      trim_label: "تحرير الذاكرة",
+      pdf_title: "حفظ الصفحة كـ PDF",
+      pdf_label: "حفظ PDF",
+      settings_title: "الإعدادات (lite://settings)",
+      settings_label: "الإعدادات",
+      theme_title: "تبديل المظهر الفاتح/الداكن",
+      theme_label: "تبديل المظهر",
+      allow: "سماح",
+      deny: "رفض",
+      perm_site: "هذا الموقع",
+      perm_kind: "إذن",
+      perm_requests: "{origin} يطلب {kind}",
+      qs_placeholder: "انتقال سريع إلى تبويب أو رابط (Esc للإغلاق)...",
+      update: "تحديث",
+      updating: "جاري التحديث...",
+      update_downloading: "جاري تنزيل التحديث والتحقق منه (سيتم إعادة التشغيل تلقائياً)...",
+      update_open_releases: "فتح الإصدارات",
+      update_available: "إصدار جديد متاح: {ver}",
+      update_skip_title: "عدم التذكير بهذا الإصدار",
+      close_tab_title: "إغلاق التبويب (Ctrl+W)",
+      close_tab_label: "إغلاق التبويب",
+      mute_tab: "كتم التبويب",
+      unmute_tab: "إلغاء كتم التبويب",
+      state_sleeping: "نائم",
+      state_suspended: "معلّق",
+      state_protected: "صوت/محمي",
+      est_ram: "الذاكرة التقريبية",
+      est_ram_low: "منخفضة",
+      group_tag_title: "انقر لطي/توسيع المجموعة '{g}' (انقر باليمين لإسبات المجموعة)",
+      group_label: "مجموعة: {g}",
+      ctx_pin: "تثبيت التبويب",
+      ctx_unpin: "إلغاء تثبيت التبويب",
+      ctx_mute: "كتم التبويب",
+      ctx_unmute: "إلغاء كتم التبويب",
+      ctx_duplicate: "تكرار التبويب",
+      ctx_move_first: "نقل التبويب إلى البداية",
+      ctx_move_last: "نقل التبويب إلى النهاية",
+      ctx_close_right: "إغلاق التبويبات على اليمين",
+      ctx_close_others: "إغلاق التبويبات الأخرى",
+      ctx_close_site: "إغلاق تبويبات هذا الموقع",
+      ctx_close_duplicates: "إغلاق التبويبات المكررة",
+      ctx_never_sleep: "عدم إسبات هذا الموقع",
+      ctx_clear_group: "إزالة المجموعة",
+      ctx_expand_group: "توسيع المجموعة: {g}",
+      ctx_collapse_group: "طي المجموعة: {g}",
+      ctx_sleep_group: "إسبات المجموعة: {g}",
+      ctx_close_group: "إغلاق المجموعة: {g}",
+      ctx_close_other_groups: "إغلاق المجموعات الأخرى",
+      ctx_reload_group: "إعادة تحميل المجموعة",
+      ctx_mute_group: "كتم المجموعة",
+      ctx_unmute_group: "إلغاء كتم المجموعة",
+      ctx_sleep_others: "إسبات جميع التبويبات الأخرى",
+      ctx_close_sleeping: "إغلاق جميع التبويبات النائمة",
+      ctx_close_unpinned: "إغلاق جميع التبويبات غير المثبتة",
+      ctx_pin_all: "تثبيت جميع التبويبات",
+      ctx_unpin_all: "إلغاء تثبيت جميع التبويبات",
+      ctx_sort_title: "ترتيب التبويبات حسب العنوان",
+      ctx_sort_site: "ترتيب التبويبات حسب الموقع",
+      ctx_reverse: "عكس ترتيب التبويبات",
+      ctx_group_site: "تجميع التبويبات حسب الموقع",
+    },
+  };
+  let uiLang = "en";
+  let lastAppliedLang = null;
+
+  function t(key, vars) {
+    let s = (I18N[uiLang] && I18N[uiLang][key]) || I18N.en[key] || key;
+    if (vars) {
+      for (const [k, v] of Object.entries(vars)) {
+        s = s.replaceAll("{" + k + "}", String(v));
+      }
+    }
+    return s;
   }
 
-  function renderDownloadsPopup(items) {
-    if (!dlpList) return;
-    dlpList.innerHTML = "";
-    if (!items || items.length === 0) {
-      const empty = document.createElement("div");
-      empty.className = "dlp-empty";
-      empty.textContent = "No recent downloads";
-      dlpList.appendChild(empty);
-      return;
+  function applyLanguage(lang) {
+    uiLang = lang === "ar" ? "ar" : "en";
+    if (lastAppliedLang === uiLang) return;
+    lastAppliedLang = uiLang;
+    document.documentElement.lang = uiLang;
+    document.documentElement.dir = uiLang === "ar" ? "rtl" : "ltr";
+
+    const setAttrs = (el, titleKey, labelKey) => {
+      if (!el) return;
+      if (titleKey) el.title = t(titleKey);
+      if (labelKey) el.setAttribute("aria-label", t(labelKey));
+    };
+    setAttrs(newTabBtn, "new_tab_title", "new_tab");
+    setAttrs(privateTabBtn, "private_tab_title", "private_tab_title");
+    setAttrs(backBtn, "back_title", "back_label");
+    setAttrs(forwardBtn, "fwd_title", "fwd_label");
+    setAttrs(reloadBtn, "reload_title", "reload_label");
+    setAttrs(secIcon, "sec_title", null);
+    if (addressInput) addressInput.placeholder = t("addr_placeholder");
+    setAttrs(starBtn, "bookmark_title", "bookmark_label");
+    if (findInput) findInput.placeholder = t("find_placeholder");
+    setAttrs(findClose, "close", "close");
+    setAttrs(adblockBadge, "adblock_title", null);
+    if (heavyBadge) {
+      heavyBadge.textContent = t("heavy");
+      heavyBadge.title = t("heavy_title");
     }
-    let hasActive = false;
-    for (const it of items) {
-      const st = String(it.status || "").toLowerCase();
-      const isBad = st.includes("fail") || st.includes("cancel") || st.includes("block");
-      const isDone = st.includes("complet");
-      const isActive = st.includes("download") || st.includes("probing") || st.includes("queued") || st.includes("scan");
-      if (isActive) hasActive = true;
-
-      const row = document.createElement("div");
-      row.className = "dlp-item";
-
-      const dot = document.createElement("span");
-      dot.className = "dlp-dot" + (isBad ? " bad" : isDone ? " done" : "");
-      row.appendChild(dot);
-
-      const body = document.createElement("div");
-      body.className = "dlp-body";
-
-      const name = document.createElement("div");
-      name.className = "dlp-name" + (isBad ? " strike" : "");
-      name.textContent = it.file_name || "Download";
-      name.title = it.file_name || "";
-      body.appendChild(name);
-
-      const meta = document.createElement("div");
-      meta.className = "dlp-meta";
-      if (isDone) {
-        const openBtn = document.createElement("button");
-        openBtn.type = "button";
-        openBtn.className = "dlp-open";
-        openBtn.textContent = "Open file";
-        openBtn.addEventListener("click", () => send({ type: "open_download_file", id: it.id }));
-        meta.appendChild(openBtn);
-        const dirBtn = document.createElement("button");
-        dirBtn.type = "button";
-        dirBtn.className = "dlp-open";
-        dirBtn.textContent = "Folder";
-        dirBtn.addEventListener("click", () => send({ type: "open_download_folder", id: it.id }));
-        meta.appendChild(dirBtn);
-      } else if (isBad) {
-        meta.textContent = it.error_message || "Removed";
-      } else if (it.total_bytes) {
-        const pct = Math.min(100, Math.round((it.downloaded_bytes / it.total_bytes) * 100));
-        meta.textContent = pct + "% · " + formatBytesShort(it.speed_bps) + "/s";
-      } else {
-        meta.textContent = formatBytesShort(it.downloaded_bytes) + (it.speed_bps ? " · " + formatBytesShort(it.speed_bps) + "/s" : "");
-      }
-      body.appendChild(meta);
-
-      if (isActive && it.total_bytes) {
-        const pct = Math.min(100, Math.round((it.downloaded_bytes / it.total_bytes) * 100));
-        const bar = document.createElement("div");
-        bar.className = "dlp-bar";
-        const fill = document.createElement("div");
-        fill.className = "dlp-fill";
-        fill.style.width = pct + "%";
-        bar.appendChild(fill);
-        body.appendChild(bar);
-      }
-
-      row.appendChild(body);
-      dlpList.appendChild(row);
+    if (ramBadge && (ramBadge.textContent === "RAM: --" || ramBadge.textContent === "الذاكرة: --")) {
+      ramBadge.textContent = t("ram_measuring");
+      ramBadge.title = t("ram_measuring_title");
     }
-    if (dlPopup && !dlPopup.hidden && hasActive && !dlPollTimer) {
-      dlPollTimer = setTimeout(() => {
-        dlPollTimer = null;
-        if (dlPopup && !dlPopup.hidden) send({ type: "request_downloads_popup" });
-      }, 700);
+    setAttrs(downloadsBtn, "downloads_title", "downloads");
+    setAttrs(readingListBtn, "reading_list_title", "reading_list_title");
+    setAttrs(trimBtn, "trim_title", "trim_label");
+    setAttrs(pdfBtn, "pdf_title", "pdf_label");
+    setAttrs(settingsBtn, "settings_title", "settings_label");
+    setAttrs(themeBtn, "theme_title", "theme_label");
+    if (permAllow) permAllow.textContent = t("allow");
+    if (permDeny) permDeny.textContent = t("deny");
+    setAttrs(dlToast, "dl_toast_title", null);
+    if (qsInput) qsInput.placeholder = t("qs_placeholder");
+    if (updateOpen && !updateOpen.disabled) {
+      updateOpen.textContent = latestUpdate && latestUpdate.openOnly ? t("update_open_releases") : t("update");
+    }
+    setAttrs(updateSkip, "update_skip_title", null);
+
+    for (const rec of tabNodes.values()) {
+      const closeBtn = rec.el.querySelector(".tab-close");
+      setAttrs(closeBtn, "close_tab_title", "close_tab_label");
+      if (rec.tabRef) updateTabNode(rec, rec.tabRef);
     }
   }
 
   function closeDownloadsPopup() {
-    if (dlPollTimer) { clearTimeout(dlPollTimer); dlPollTimer = null; }
-    if (dlPopup && !dlPopup.hidden) {
-      dlPopup.hidden = true;
-      syncChromeHeightOuter();
-    }
     send({ type: "close_downloads_popup" });
   }
-  if (dlpClose) dlpClose.addEventListener("click", closeDownloadsPopup);
-  if (dlpFolder) dlpFolder.addEventListener("click", () => { send({ type: "open_downloads_folder" }); });
-  if (dlpAll) dlpAll.addEventListener("click", () => { closeDownloadsPopup(); send({ type: "open_downloads" }); });
   const updateText = document.getElementById("update-text");
   const updateOpen = document.getElementById("update-open");
   const updateSkip = document.getElementById("update-skip");
@@ -154,6 +316,15 @@
   const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
   document.documentElement.dataset.theme = prefersDark ? "dark" : "light";
 
+  // Subtle seasonal holiday badge shown automatically Dec 20 - Jan 2 (0 extra RAM).
+  const holidayBadge = document.getElementById("holiday-badge");
+  if (holidayBadge) {
+    const _now = new Date();
+    const _m = _now.getMonth() + 1;
+    const _d = _now.getDate();
+    holidayBadge.hidden = !((_m === 12 && _d >= 20) || (_m === 1 && _d <= 2));
+  }
+
   // Incremental DOM map: keyed by tab.id so 20-tab updates never rebuild the full tab bar.
   const tabNodes = new Map();
   const collapsedGroups = new Set();
@@ -165,16 +336,8 @@
     ctxMenu.hidden = true;
     syncChromeHeightOuter();
   }
-  document.addEventListener("click", (e) => {
+  document.addEventListener("click", () => {
     hideCtxMenu();
-    if (
-      dlPopup &&
-      !dlPopup.hidden &&
-      !dlPopup.contains(e.target) &&
-      (!downloadsBtn || !downloadsBtn.contains(e.target))
-    ) {
-      closeDownloadsPopup();
-    }
   });
   window.addEventListener("blur", () => {
     hideCtxMenu();
@@ -196,47 +359,47 @@
       s.className = "ctx-sep";
       ctxMenu.appendChild(s);
     };
-    addBtn(tab.pinned ? "Unpin Tab" : "Pin Tab", () => send({ type: "toggle_pin_tab", id: tab.id }));
-    addBtn(tab.muted ? "Unmute Tab" : "Mute Tab", () => send({ type: "toggle_mute_tab", id: tab.id }));
-    addBtn("Duplicate Tab", () => send({ type: "tab_action", id: tab.id, action: "duplicate" }));
-    addBtn("Move Tab to First", () => send({ type: "tab_action", id: tab.id, action: "move_first" }));
-    addBtn("Move Tab to Last", () => send({ type: "tab_action", id: tab.id, action: "move_last" }));
-    addBtn("Close Tabs to the Right", () => send({ type: "tab_action", id: tab.id, action: "close_right" }));
-    addBtn("Close Other Tabs", () => send({ type: "tab_action", id: tab.id, action: "close_others" }));
-    addBtn("Close Tabs from This Site", () => send({ type: "tab_action", id: tab.id, action: "close_site" }));
-    addBtn("Close Duplicate Tabs", () => send({ type: "tab_action", id: tab.id, action: "close_duplicates" }));
-    addBtn("Never Sleep This Site", () => send({ type: "toggle_never_sleep_site", id: tab.id }));
+    addBtn(tab.pinned ? t("ctx_unpin") : t("ctx_pin"), () => send({ type: "toggle_pin_tab", id: tab.id }));
+    addBtn(tab.muted ? t("ctx_unmute") : t("ctx_mute"), () => send({ type: "toggle_mute_tab", id: tab.id }));
+    addBtn(t("ctx_duplicate"), () => send({ type: "tab_action", id: tab.id, action: "duplicate" }));
+    addBtn(t("ctx_move_first"), () => send({ type: "tab_action", id: tab.id, action: "move_first" }));
+    addBtn(t("ctx_move_last"), () => send({ type: "tab_action", id: tab.id, action: "move_last" }));
+    addBtn(t("ctx_close_right"), () => send({ type: "tab_action", id: tab.id, action: "close_right" }));
+    addBtn(t("ctx_close_others"), () => send({ type: "tab_action", id: tab.id, action: "close_others" }));
+    addBtn(t("ctx_close_site"), () => send({ type: "tab_action", id: tab.id, action: "close_site" }));
+    addBtn(t("ctx_close_duplicates"), () => send({ type: "tab_action", id: tab.id, action: "close_duplicates" }));
+    addBtn(t("ctx_never_sleep"), () => send({ type: "toggle_never_sleep_site", id: tab.id }));
     addSep();
     for (const g of ["Work", "Dev", "Read"]) {
-      addBtn((tab.group === g ? "✓ " : "") + "Group: " + g, () => send({ type: "set_tab_group", id: tab.id, group: g }));
+      addBtn((tab.group === g ? "✓ " : "") + t("group_label", { g }), () => send({ type: "set_tab_group", id: tab.id, group: g }));
     }
     if (tab.group) {
-      addBtn("Clear Group", () => send({ type: "set_tab_group", id: tab.id, group: null }));
+      addBtn(t("ctx_clear_group"), () => send({ type: "set_tab_group", id: tab.id, group: null }));
       addSep();
-      addBtn(collapsedGroups.has(tab.group) ? "Expand Group: " + tab.group : "Collapse Group: " + tab.group, () => {
+      addBtn(collapsedGroups.has(tab.group) ? t("ctx_expand_group", { g: tab.group }) : t("ctx_collapse_group", { g: tab.group }), () => {
         if (collapsedGroups.has(tab.group)) collapsedGroups.delete(tab.group);
         else collapsedGroups.add(tab.group);
         for (const rec of tabNodes.values()) {
           if (rec.tabRef) updateTabNode(rec, rec.tabRef);
         }
       });
-      addBtn("Sleep Group: " + tab.group, () => send({ type: "sleep_group", group: tab.group }));
-      addBtn("Close Group: " + tab.group, () => send({ type: "tab_action", id: tab.id, action: "close_group" }));
-      addBtn("Close Other Groups", () => send({ type: "tab_action", id: tab.id, action: "close_other_groups" }));
-      addBtn("Reload Group", () => send({ type: "tab_action", id: tab.id, action: "reload_group" }));
-      addBtn("Mute Group", () => send({ type: "tab_action", id: tab.id, action: "mute_group" }));
-      addBtn("Unmute Group", () => send({ type: "tab_action", id: tab.id, action: "unmute_group" }));
+      addBtn(t("ctx_sleep_group", { g: tab.group }), () => send({ type: "sleep_group", group: tab.group }));
+      addBtn(t("ctx_close_group", { g: tab.group }), () => send({ type: "tab_action", id: tab.id, action: "close_group" }));
+      addBtn(t("ctx_close_other_groups"), () => send({ type: "tab_action", id: tab.id, action: "close_other_groups" }));
+      addBtn(t("ctx_reload_group"), () => send({ type: "tab_action", id: tab.id, action: "reload_group" }));
+      addBtn(t("ctx_mute_group"), () => send({ type: "tab_action", id: tab.id, action: "mute_group" }));
+      addBtn(t("ctx_unmute_group"), () => send({ type: "tab_action", id: tab.id, action: "unmute_group" }));
     }
     addSep();
-    addBtn("Sleep All Other Tabs", () => send({ type: "tab_action", id: tab.id, action: "sleep_others" }));
-    addBtn("Close All Sleeping Tabs", () => send({ type: "tab_action", id: tab.id, action: "close_sleeping" }));
-    addBtn("Close All Unpinned Tabs", () => send({ type: "tab_action", id: tab.id, action: "close_unpinned" }));
-    addBtn("Pin All Tabs", () => send({ type: "tab_action", id: tab.id, action: "pin_all" }));
-    addBtn("Unpin All Tabs", () => send({ type: "tab_action", id: tab.id, action: "unpin_all" }));
-    addBtn("Sort Tabs by Title", () => send({ type: "tab_action", id: tab.id, action: "sort_title" }));
-    addBtn("Sort Tabs by Site", () => send({ type: "tab_action", id: tab.id, action: "sort_site" }));
-    addBtn("Reverse Tab Order", () => send({ type: "tab_action", id: tab.id, action: "reverse" }));
-    addBtn("Group Tabs by Site", () => send({ type: "tab_action", id: tab.id, action: "group_site" }));
+    addBtn(t("ctx_sleep_others"), () => send({ type: "tab_action", id: tab.id, action: "sleep_others" }));
+    addBtn(t("ctx_close_sleeping"), () => send({ type: "tab_action", id: tab.id, action: "close_sleeping" }));
+    addBtn(t("ctx_close_unpinned"), () => send({ type: "tab_action", id: tab.id, action: "close_unpinned" }));
+    addBtn(t("ctx_pin_all"), () => send({ type: "tab_action", id: tab.id, action: "pin_all" }));
+    addBtn(t("ctx_unpin_all"), () => send({ type: "tab_action", id: tab.id, action: "unpin_all" }));
+    addBtn(t("ctx_sort_title"), () => send({ type: "tab_action", id: tab.id, action: "sort_title" }));
+    addBtn(t("ctx_sort_site"), () => send({ type: "tab_action", id: tab.id, action: "sort_site" }));
+    addBtn(t("ctx_reverse"), () => send({ type: "tab_action", id: tab.id, action: "reverse" }));
+    addBtn(t("ctx_group_site"), () => send({ type: "tab_action", id: tab.id, action: "group_site" }));
     ctxMenu.style.left = Math.min(x, Math.max(4, window.innerWidth - 230)) + "px";
     ctxMenu.style.top = Math.min(y, 120) + "px";
     ctxMenu.hidden = false;
@@ -271,8 +434,8 @@
     const close = document.createElement("button");
     close.type = "button";
     close.className = "tab-close";
-    close.title = "Close Tab (Ctrl+W)";
-    close.setAttribute("aria-label", "Close Tab");
+    close.title = t("close_tab_title");
+    close.setAttribute("aria-label", t("close_tab_label"));
     close.innerHTML = '<svg width="11" height="11"><use href="#i-close"/></svg>';
     close.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -346,7 +509,7 @@
     const show = !!(tab.muted || tab.no_sleep);
     rec.muteBtn.hidden = !show;
     rec.muteBtn.textContent = tab.muted ? "🔇" : "🔊";
-    rec.muteBtn.title = tab.muted ? "Unmute tab" : "Mute tab";
+    rec.muteBtn.title = tab.muted ? t("unmute_tab") : t("mute_tab");
   }
 
   function updateTabNode(rec, tab) {
@@ -394,12 +557,12 @@
       }
       rec.groupTag.hidden = false;
       rec.groupTag.textContent = (tab.pinned ? "📌 " : "") + tab.group;
-      rec.groupTag.title = "Click to collapse/expand group '" + tab.group + "' (Right-click to sleep group)";
+      rec.groupTag.title = t("group_tag_title", { g: tab.group });
     } else if (rec.groupTag) {
       rec.groupTag.hidden = true;
     }
 
-    const nextTitle = (tab.pinned && !tab.group ? "📌 " : "") + (tab.title || "New Tab");
+    const nextTitle = (tab.pinned && !tab.group ? "📌 " : "") + (tab.title || t("new_tab"));
     if (rec.title.textContent !== nextTitle) {
       rec.title.textContent = nextTitle;
     }
@@ -407,17 +570,17 @@
 
     const ramHint =
       state === "sleeping"
-        ? " | Est. RAM: ~0 MB (Sleeping)"
+        ? " | " + t("est_ram") + ": ~0 MB (" + t("state_sleeping") + ")"
         : state === "suspended"
-          ? " | Est. RAM: Low (Suspended)"
+          ? " | " + t("est_ram") + ": " + t("est_ram_low") + " (" + t("state_suspended") + ")"
           : lastLiveRamEstMb > 0
-            ? " | Est. RAM: ~" + lastLiveRamEstMb + " MB"
+            ? " | " + t("est_ram") + ": ~" + lastLiveRamEstMb + " MB"
             : "";
     const nextTooltip =
       (tab.title || tab.url) +
-      (tab.group ? " [Group: " + tab.group + "]" : "") +
-      (state === "suspended" ? " [Suspended]" : state === "sleeping" ? " [Sleeping]" : "") +
-      (tab.no_sleep ? " [Audio/Protected]" : "") +
+      (tab.group ? " [" + t("group_label", { g: tab.group }) + "]" : "") +
+      (state === "suspended" ? " [" + t("state_suspended") + "]" : state === "sleeping" ? " [" + t("state_sleeping") + "]" : "") +
+      (tab.no_sleep ? " [" + t("state_protected") + "]" : "") +
       ramHint;
     if (rec.el.title !== nextTooltip) {
       rec.el.title = nextTooltip;
@@ -514,13 +677,13 @@
   window.__onRustMessage = function (msg) {
     if (msg.type === "sync_state") {
       document.documentElement.dataset.perf = msg.performance_mode ? "on" : "off";
-      document.documentElement.dir = msg.ui_lang === "ar" ? "rtl" : "ltr";
+      applyLanguage(msg.ui_lang);
       syncTabsIncremental(msg.tabs || []);
       if (document.activeElement !== addressInput) {
         addressInput.value = msg.active_url || "";
       }
       const blocked = msg.active_blocked || 0;
-      adblockText.textContent = msg.active_whitelisted ? "Off" : String(blocked);
+      adblockText.textContent = msg.active_whitelisted ? t("adblock_off") : String(blocked);
       adblockBadge.classList.toggle("whitelisted", !!msg.active_whitelisted);
 
       starBtn.classList.toggle("bookmarked", !!msg.active_bookmarked);
@@ -572,16 +735,16 @@
       lastLiveRamEstMb = r.renderer_count > 0 ? Math.round(r.renderers_private_ws_mb / r.renderer_count) : 0;
       for (const rec of tabNodes.values()) {
         if (rec.tabRef && rec.el.dataset.state === "live") {
-          const t = rec.tabRef;
+          const tab = rec.tabRef;
           rec.el.title =
-            (t.title || t.url) +
-            (t.group ? " [Group: " + t.group + "]" : "") +
-            (t.no_sleep ? " [Audio/Protected]" : "") +
-            (lastLiveRamEstMb > 0 ? " | Est. RAM: ~" + lastLiveRamEstMb + " MB" : "");
+            (tab.title || tab.url) +
+            (tab.group ? " [" + t("group_label", { g: tab.group }) + "]" : "") +
+            (tab.no_sleep ? " [" + t("state_protected") + "]" : "") +
+            (lastLiveRamEstMb > 0 ? " | " + t("est_ram") + ": ~" + lastLiveRamEstMb + " MB" : "");
         }
       }
       heavyBadge.hidden = !msg.heavy_warning;
-      ramBadge.textContent = "RAM: " + Math.round(r.total_private_ws_mb) + " MB";
+      ramBadge.textContent = t("ram_prefix") + Math.round(r.total_private_ws_mb) + " MB";
       ramBadge.title =
         "Private WS (Task Manager): " + r.total_private_ws_mb + " MB\n" +
         "Private Bytes (Commit): " + r.total_private_mb + " MB | Working Set: " + r.total_ws_mb + " MB\n" +
@@ -594,11 +757,12 @@
       document.documentElement.dataset.theme = msg.theme;
     } else if (msg.type === "permission_prompt") {
       activePermId = msg.id;
-      permText.textContent = (msg.origin || "This site") + " requests " + (msg.kind || "permission");
+      permText.textContent = t("perm_requests", {
+        origin: msg.origin || t("perm_site"),
+        kind: msg.kind || t("perm_kind"),
+      });
       permBar.hidden = false;
       syncChromeHeightOuter();
-    } else if (msg.type === "downloads_popup") {
-      // Handled by the dedicated floating overlay WebView in Rust so the page is never pushed down.
     } else if (msg.type === "download_toast") {
       dlToastTitle.textContent = msg.file_name || "Download";
       dlToastMsg.textContent = msg.message || "";
@@ -622,15 +786,15 @@
       }
     } else if (msg.type === "update_available") {
       latestUpdate = { version: msg.version, url: msg.url, openOnly: false };
-      updateText.textContent = "New version " + msg.version + " available";
+      updateText.textContent = t("update_available", { ver: msg.version });
       updateOpen.disabled = false;
-      updateOpen.textContent = "Update";
+      updateOpen.textContent = t("update");
       updatePill.hidden = false;
       syncChromeHeightOuter();
     } else if (msg.type === "update_status") {
       updateText.textContent = msg.message || "";
       updateOpen.disabled = false;
-      updateOpen.textContent = msg.failed ? "Open Releases" : "Update";
+      updateOpen.textContent = msg.failed ? t("update_open_releases") : t("update");
       if (latestUpdate) latestUpdate.openOnly = !!msg.failed;
       updatePill.hidden = false;
       syncChromeHeightOuter();
@@ -644,7 +808,6 @@
     if (quickSwitcher && !quickSwitcher.hidden) barsHeight += 38;
     if (updatePill && !updatePill.hidden) barsHeight += 32;
     if (bookmarksBar && !bookmarksBar.hidden) barsHeight += 28;
-    if (dlPopup) dlPopup.style.top = (82 + barsHeight) + "px";
     if (suggestionsEl) suggestionsEl.style.top = (78 + barsHeight) + "px";
     let overlayH = 0;
     if (suggestionsEl && !suggestionsEl.hidden) {
@@ -666,8 +829,8 @@
       return;
     }
     updateOpen.disabled = true;
-    updateOpen.textContent = "Updating...";
-    updateText.textContent = "Downloading & verifying update (auto-restarts)...";
+    updateOpen.textContent = t("updating");
+    updateText.textContent = t("update_downloading");
     send({ type: "apply_update" });
   });
   if (updateSkip) updateSkip.addEventListener("click", () => {
@@ -678,6 +841,7 @@
 
   newTabBtn.addEventListener("click", () => send({ type: "new_tab", url: null }));
   if (privateTabBtn) privateTabBtn.addEventListener("click", () => send({ type: "new_private_tab", url: null }));
+  if (readingListBtn) readingListBtn.addEventListener("click", () => send({ type: "toggle_reading_list" }));
   if (trimBtn) trimBtn.addEventListener("click", () => send({ type: "panic_trim" }));
   if (pdfBtn) pdfBtn.addEventListener("click", () => send({ type: "print_to_pdf" }));
   if (dlToast) dlToast.addEventListener("click", () => { dlToast.hidden = true; syncChromeHeightOuter(); send({ type: "open_downloads" }); });
