@@ -648,6 +648,7 @@ pub fn render_permissions_html(perms: &[crate::settings::SitePermission], ar: bo
     let lang_dir = dir_attr(ar);
     let title = tr(ar, "Site Permissions", "أذونات المواقع");
     let revoke_lbl = tr(ar, "Revoke", "إلغاء");
+    let clear_data_lbl = tr(ar, "Clear Site Data", "مسح بيانات الموقع");
     let allow_lbl = tr(ar, "Allowed", "مسموح");
     let deny_lbl = tr(ar, "Blocked", "محظور");
     let clear_lbl = tr(ar, "Clear All", "مسح الكل");
@@ -661,7 +662,9 @@ pub fn render_permissions_html(perms: &[crate::settings::SitePermission], ar: bo
             "<div class='row'><div><b style='direction:ltr;display:inline-block;'>{o_esc}</b> \
             <span style='color:#9aa0ab;font-size:12px;'>({k_esc})</span> — \
             <span style='color:{st_col};font-weight:600;font-size:12px;'>{st_lbl}</span></div>\
-            <button class='sec' data-origin=\"{o_esc}\" data-kind=\"{k_esc}\" onclick=\"revoke(this.dataset.origin,this.dataset.kind)\">{revoke_lbl}</button></div>"
+            <div style='display:flex;gap:6px;flex-wrap:wrap;'>\
+            <button class='sec' data-origin=\"{o_esc}\" onclick=\"clearSiteData(this.dataset.origin)\">{clear_data_lbl}</button>\
+            <button class='sec' data-origin=\"{o_esc}\" data-kind=\"{k_esc}\" onclick=\"revoke(this.dataset.origin,this.dataset.kind)\">{revoke_lbl}</button></div></div>"
         ));
     }
     if rows.is_empty() {
@@ -685,6 +688,7 @@ pub fn render_permissions_html(perms: &[crate::settings::SitePermission], ar: bo
         <p style='margin-top:16px;'><a href='lite://settings'>&larr; {}</a></p>\
         <script>\
         function revoke(o,k){{window.ipc.postMessage(JSON.stringify({{type:'permission_command',action:'revoke',origin:o,kind:k}}));setTimeout(()=>location.reload(),200);}}\
+        function clearSiteData(o){{window.ipc.postMessage(JSON.stringify({{type:'permission_command',action:'clear_site_data',origin:o,kind:null}}));}}\
         function clearAll(){{window.ipc.postMessage(JSON.stringify({{type:'permission_command',action:'clear_all',origin:null,kind:null}}));setTimeout(()=>location.reload(),200);}}\
         </script></body></html>",
         tr(ar, "Back to Settings", "العودة إلى الإعدادات")
@@ -717,7 +721,11 @@ pub fn render_passwords_html(vault_json: &str, ar: bool) -> String {
         "تُشفَّر داخل المتصفح قبل الحفظ. كلمة المرور الرئيسية لا تغادر الذاكرة أبداً.",
     );
     let unlock_btn = tr(ar, "Unlock / Create Vault", "فتح / إنشاء الخزنة");
+    let lock_btn = tr(ar, "Lock", "قفل");
     let save_btn = tr(ar, "Save Entry", "حفظ الإدخال");
+    let export_btn = tr(ar, "Export Encrypted Backup", "تصدير نسخة مشفّرة");
+    let import_btn = tr(ar, "Import Backup", "استيراد نسخة");
+    let search_ph = tr(ar, "Search entries...", "بحث في الإدخالات...");
     format!(
         r#"<!DOCTYPE html><html {lang_dir}><head><meta charset='utf-8'><title>{title} — SiftTab</title>
 <style>
@@ -759,6 +767,7 @@ a{{color:#12a594;text-decoration:none;}} small{{color:#9aa0ab;}}
   <div class='row' style='margin-top:10px;'>
     <input id='master' type='password' placeholder='Master passphrase' />
     <button onclick='unlockVault()'>{unlock_btn}</button>
+    <button id='lock-btn' class='sec' hidden onclick='lockVault()'>{lock_btn}</button>
   </div>
   <div id='vault-msg' style='font-size:12px;color:#9aa0ab;margin:4px 0;'></div>
   <div id='vault-body' hidden>
@@ -766,7 +775,12 @@ a{{color:#12a594;text-decoration:none;}} small{{color:#9aa0ab;}}
       <input id='e-site' type='text' placeholder='Site (e.g. github.com)' />
       <input id='e-user' type='text' placeholder='Username / email' />
       <input id='e-pass' type='password' placeholder='Password (leave empty to use generated)' />
-      <button onclick='addEntry()'>{save_btn}</button>
+      <button id='save-btn' onclick='addEntry()'>{save_btn}</button>
+    </div>
+    <div class='row'>
+      <input id='v-search' type='text' placeholder='{search_ph}' oninput='renderEntries()' />
+      <button class='sec' onclick='exportBackup()'>{export_btn}</button>
+      <button class='sec' onclick='importBackup()'>{import_btn}</button>
     </div>
     <div id='entries'></div>
   </div>
@@ -774,7 +788,7 @@ a{{color:#12a594;text-decoration:none;}} small{{color:#9aa0ab;}}
 <p><a href='lite://settings'>&larr; {}</a></p>
 <script>
 const INITIAL_BLOB = {safe_vault_js};
-let vaultKey = null, vaultSalt = null, vaultItems = [];
+let vaultKey = null, vaultSalt = null, vaultItems = [], editIdx = -1;
 
 function randIndex(max) {{
   const buf = new Uint32Array(1);
@@ -833,10 +847,34 @@ async function unlockVault() {{
       await persistVault();
     }}
     document.getElementById('vault-body').hidden = false;
+    document.getElementById('lock-btn').hidden = false;
+    document.getElementById('master').value = '';
     msg.textContent = 'Unlocked (' + vaultItems.length + ' entries)';
     renderEntries();
   }} catch (e) {{
     msg.textContent = 'Wrong passphrase or unreadable vault.';
+  }}
+}}
+function lockVault() {{
+  vaultKey = null;
+  vaultSalt = null;
+  vaultItems = [];
+  editIdx = -1;
+  document.getElementById('vault-body').hidden = true;
+  document.getElementById('lock-btn').hidden = true;
+  document.getElementById('entries').innerHTML = '';
+  document.getElementById('e-site').value = '';
+  document.getElementById('e-user').value = '';
+  document.getElementById('e-pass').value = '';
+  document.getElementById('vault-msg').textContent = 'Locked — key cleared from memory.';
+}}
+function exportBackup() {{
+  window.ipc.postMessage(JSON.stringify({{type:'password_vault_command',action:'export_backup',payload:null}}));
+}}
+function importBackup() {{
+  const p = prompt('Full path to sifttab-vault-backup.enc.json:');
+  if (p && p.trim()) {{
+    window.ipc.postMessage(JSON.stringify({{type:'password_vault_command',action:'import_backup',payload:p.trim()}}));
   }}
 }}
 async function persistVault() {{
@@ -851,7 +889,12 @@ async function addEntry() {{
   const user = document.getElementById('e-user').value.trim();
   const pass = document.getElementById('e-pass').value || document.getElementById('gen-out').value;
   if (!site || !pass) return;
-  vaultItems.push({{site,user,pass}});
+  if (editIdx >= 0 && editIdx < vaultItems.length) {{
+    vaultItems[editIdx] = {{site,user,pass}};
+    editIdx = -1;
+  }} else {{
+    vaultItems.push({{site,user,pass}});
+  }}
   await persistVault();
   document.getElementById('e-site').value = '';
   document.getElementById('e-user').value = '';
@@ -860,19 +903,33 @@ async function addEntry() {{
 }}
 function renderEntries() {{
   const el = document.getElementById('entries');
+  const q = (document.getElementById('v-search')?.value || '').trim().toLowerCase();
   el.innerHTML = '';
   vaultItems.forEach((it, idx) => {{
+    if (q && !((it.site || '').toLowerCase().includes(q) || (it.user || '').toLowerCase().includes(q))) return;
     const row = document.createElement('div'); row.className = 'entry';
     const info = document.createElement('div');
     const b = document.createElement('b'); b.textContent = it.site;
     const sm = document.createElement('small'); sm.textContent = it.user ? ' · ' + it.user : '';
-    info.appendChild(b); info.appendChild(sm);
+    const pw = document.createElement('span'); pw.style.cssText = 'margin-inline-start:8px;font-family:ui-monospace,monospace;font-size:12px;color:#9aa0ab;direction:ltr;display:inline-block;'; pw.textContent = '••••••••';
+    let shown = false;
+    info.appendChild(b); info.appendChild(sm); info.appendChild(pw);
     const acts = document.createElement('div'); acts.style.display = 'flex'; acts.style.gap = '6px';
+    const eye = document.createElement('button'); eye.className = 'sec'; eye.textContent = 'Show';
+    eye.addEventListener('click', () => {{ shown = !shown; pw.textContent = shown ? it.pass : '••••••••'; eye.textContent = shown ? 'Hide' : 'Show'; }});
+    const ed = document.createElement('button'); ed.className = 'sec'; ed.textContent = 'Edit';
+    ed.addEventListener('click', () => {{
+      editIdx = idx;
+      document.getElementById('e-site').value = it.site || '';
+      document.getElementById('e-user').value = it.user || '';
+      document.getElementById('e-pass').value = it.pass || '';
+      document.getElementById('e-site').focus();
+    }});
     const cp = document.createElement('button'); cp.className = 'sec'; cp.textContent = 'Copy';
     cp.addEventListener('click', () => copyText(it.pass));
     const del = document.createElement('button'); del.className = 'sec'; del.textContent = 'Delete';
-    del.addEventListener('click', async () => {{ vaultItems.splice(idx, 1); await persistVault(); renderEntries(); }});
-    acts.appendChild(cp); acts.appendChild(del);
+    del.addEventListener('click', async () => {{ vaultItems.splice(idx, 1); editIdx = -1; await persistVault(); renderEntries(); }});
+    acts.appendChild(eye); acts.appendChild(ed); acts.appendChild(cp); acts.appendChild(del);
     row.appendChild(info); row.appendChild(acts);
     el.appendChild(row);
   }});

@@ -2,6 +2,15 @@
 
 All notable changes to **SiftTab** are documented here.
 
+## [0.5.9] - 2026-12-29
+### Added
+- **Password Vault upgrades (`lite://passwords`):** added live search/filter, Show/Hide password toggle, Edit existing entry, immediate **Lock** button (clears key and items from memory), encrypted backup export/import (`sifttab-vault-backup.enc.json`, strictly validated via `is_valid_encrypted_vault_blob`), and a 1-click toolbar shortcut (`#passwords-btn`) with EN/AR labels.
+- **Per-site data clearing (`lite://permissions`):** added `Clear Site Data` button (`clear_site_data` IPC) to clear `localStorage`, `sessionStorage`, Cache API entries, and accessible cookies for matching open tabs without touching other sites.
+
+### Fixed & Security
+- **SleepState capture before teardown (`src/app.rs`, `src/main.rs`):** `sleep_tab()` now waits for the `sleep_state` IPC reply (with a 180ms fallback via `UserEvent::FinishSleep`) before destroying the WebView, preserving exact scroll position and safe form state across sleep/wake.
+- **Strict vault envelope & atomic writes (`src/app.rs`, `src/pages.rs`):** enforced encrypted envelope validation (`v:1`, `salt`/`iv`/`ct` base64, no plaintext keys), escaped `</` before injecting `INITIAL_BLOB`, synced `lite_cache` on permission revoke/clear, and replaced `std::fs::write` in Settings/Bookmarks export and Bookmarks import save with `write_bytes_atomic`.
+
 ## [0.5.8] - 2026-12-29
 ### Added
 - **Password Generator & Encrypted Vault (`lite://passwords`):** CSPRNG (`crypto.getRandomValues` with rejection sampling) generator with custom length (`8`–`64`), lowercase/uppercase/digits/symbols toggles, ambiguous-char exclusion (`0O1lI`), entropy readout, and local `vault.enc.json` encrypted client-side with **Web Crypto `AES-256-GCM` + `PBKDF2-SHA256` (200,000 iterations)**. Zero extra Rust crates, zero RAM when closed.

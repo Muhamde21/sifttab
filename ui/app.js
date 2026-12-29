@@ -60,6 +60,8 @@
       pdf_label: "Save PDF",
       settings_title: "Settings (lite://settings)",
       settings_label: "Settings",
+      passwords_title: "Passwords (lite://passwords)",
+      passwords_label: "Passwords",
       theme_title: "Toggle Light/Dark theme",
       theme_label: "Toggle Theme",
       allow: "Allow",
@@ -158,6 +160,8 @@
       pdf_label: "حفظ PDF",
       settings_title: "الإعدادات (lite://settings)",
       settings_label: "الإعدادات",
+      passwords_title: "كلمات المرور (lite://passwords)",
+      passwords_label: "كلمات المرور",
       theme_title: "تبديل المظهر الفاتح/الداكن",
       theme_label: "تبديل المظهر",
       allow: "سماح",
@@ -264,6 +268,7 @@
     setAttrs(trimBtn, "trim_title", "trim_label");
     setAttrs(pdfBtn, "pdf_title", "pdf_label");
     setAttrs(settingsBtn, "settings_title", "settings_label");
+    setAttrs(passwordsBtn, "passwords_title", "passwords_label");
     setAttrs(themeBtn, "theme_title", "theme_label");
     if (permAllow) permAllow.textContent = t("allow");
     if (permDeny) permDeny.textContent = t("deny");
@@ -311,6 +316,7 @@
   const downloadsBtn = document.getElementById("downloads-btn");
   const dlBadgeText = document.getElementById("dl-badge-text");
   const settingsBtn = document.getElementById("settings-btn");
+  const passwordsBtn = document.getElementById("passwords-btn");
   const themeBtn = document.getElementById("theme-btn");
 
   const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
@@ -874,6 +880,7 @@
     send({ type: "request_downloads_popup" });
   });
   settingsBtn.addEventListener("click", () => send({ type: "new_tab", url: "lite://settings" }));
+  passwordsBtn.addEventListener("click", () => send({ type: "new_tab", url: "lite://passwords" }));
   addressInput.addEventListener("input", () => send({ type: "address_query", query: addressInput.value }));
   addressInput.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && suggestionsEl && !suggestionsEl.hidden) {

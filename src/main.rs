@@ -214,6 +214,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 UserEvent::BenchNativeDone { ok } => {
                     app.handle_bench_native_done(ok);
                 }
+                UserEvent::FinishSleep(tab_id) => {
+                    app.finalize_sleep_tab(tab_id);
+                }
                 UserEvent::PermissionRequested {
                     id,
                     tab_id,

@@ -79,6 +79,7 @@ pub enum UserEvent {
     BenchNativeDone {
         ok: bool,
     },
+    FinishSleep(u32),
     PermissionRequested {
         id: u64,
         tab_id: u32,
@@ -1502,6 +1503,7 @@ impl App {
                 has_password,
                 form_json,
             } => {
+                let mut should_finalize = false;
                 if let Some(tab) = self.tab_manager.get_mut(tab_id) {
                     tab.scroll_x = if sx.is_finite() { sx.max(0.0) } else { 0.0 };
                     tab.scroll_y = if sy.is_finite() { sy.max(0.0) } else { 0.0 };
@@ -1510,6 +1512,10 @@ impl App {
                     } else {
                         sanitize_form_state_json(&form_json)
                     };
+                    should_finalize = tab.sleeping_pending;
+                }
+                if should_finalize {
+                    self.finalize_sleep_tab(tab_id);
                 }
             }
             PageToRust::Shortcut { action, num } => {
@@ -1682,7 +1688,8 @@ impl App {
                         "export" => {
                             let out = resolve_downloads_dir().join("sifttab-settings.json");
                             if let Ok(json) = serde_json::to_string_pretty(&self.settings) {
-                                if std::fs::write(&out, json).is_ok() {
+                                if crate::session::write_bytes_atomic(&out, json.as_bytes()).is_ok()
+                                {
                                     self.emit_status_toast(
                                         "started",
                                         "sifttab-settings.json",
@@ -1843,6 +1850,34 @@ impl App {
                                 self.sync_ui();
                             }
                         }
+                        "clear_site_data" => {
+                            if let Some(o) = origin {
+                                let o_lc = o.trim().trim_end_matches('/').to_ascii_lowercase();
+                                if o_lc.starts_with("http://") || o_lc.starts_with("https://") {
+                                    let clear_js = r#"(function(){try{localStorage.clear();sessionStorage.clear();if(window.caches){caches.keys().then(ks=>ks.forEach(k=>caches.delete(k))).catch(()=>{});}document.cookie.split(';').forEach(c=>{const n=c.split('=')[0].trim();if(n){document.cookie=n+'=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/';}});}catch(_){}})();"#;
+                                    let mut cleared = 0usize;
+                                    for t in &self.tab_manager.tabs {
+                                        let u_lc = t.url.to_ascii_lowercase();
+                                        if u_lc == o_lc
+                                            || u_lc.starts_with(&format!("{o_lc}/"))
+                                            || u_lc.starts_with(&format!("{o_lc}?"))
+                                        {
+                                            if let Some(view) = &t.view {
+                                                let _ = view.evaluate_script(clear_js);
+                                                cleared += 1;
+                                            }
+                                        }
+                                    }
+                                    let msg = if cleared > 0 {
+                                        format!("Cleared storage/cookies on {cleared} open tab(s)")
+                                    } else {
+                                        "Open the site in a tab to clear active storage/cookies"
+                                            .to_string()
+                                    };
+                                    self.emit_status_toast("started", &o, &msg);
+                                }
+                            }
+                        }
                         "clear_all" => {
                             self.settings.site_permissions.clear();
                             self.settings.save(&self.settings_path);
@@ -1862,20 +1897,80 @@ impl App {
             PageToRust::PasswordVaultCommand { action, payload } => {
                 let is_pw_origin = crate::ipc::is_lite_page_origin(sender_uri, "passwords")
                     && self.tab_manager.active_id == Some(tab_id);
-                if is_pw_origin && action == "save" {
-                    if let Some(blob) = payload {
-                        if is_valid_encrypted_vault_blob(&blob) {
-                            let vault_path = resolve_data_root().join("vault.enc.json");
-                            if let Err(err) =
-                                crate::session::write_bytes_atomic(&vault_path, blob.as_bytes())
-                            {
-                                log::warn!("Failed to save encrypted vault: {err}");
+                if is_pw_origin {
+                    let vault_path = resolve_data_root().join("vault.enc.json");
+                    match action.as_str() {
+                        "save" => {
+                            if let Some(blob) = payload {
+                                if is_valid_encrypted_vault_blob(&blob) {
+                                    if let Err(err) = crate::session::write_bytes_atomic(
+                                        &vault_path,
+                                        blob.as_bytes(),
+                                    ) {
+                                        log::warn!("Failed to save encrypted vault: {err}");
+                                    }
+                                } else {
+                                    log::warn!(
+                                        "Rejected invalid or unencrypted vault payload from tab {tab_id}"
+                                    );
+                                }
                             }
-                        } else {
-                            log::warn!(
-                                "Rejected invalid or unencrypted vault payload from tab {tab_id}"
-                            );
                         }
+                        "export_backup" => {
+                            if let Ok(bytes) = std::fs::read(&vault_path) {
+                                let out =
+                                    resolve_downloads_dir().join("sifttab-vault-backup.enc.json");
+                                if crate::session::write_bytes_atomic(&out, &bytes).is_ok() {
+                                    self.emit_status_toast(
+                                        "started",
+                                        "sifttab-vault-backup.enc.json",
+                                        "Exported encrypted vault backup to Downloads",
+                                    );
+                                }
+                            } else {
+                                self.emit_status_toast(
+                                    "blocked",
+                                    "Password Vault",
+                                    "No saved vault yet — unlock & save an entry first",
+                                );
+                            }
+                        }
+                        "import_backup" => {
+                            if let Some(p) = payload {
+                                if let Ok(valid) =
+                                    crate::ipc::validate_import_path(&p, "json", 2 * 1024 * 1024)
+                                {
+                                    if let Ok(raw) = std::fs::read_to_string(&valid) {
+                                        if is_valid_encrypted_vault_blob(&raw)
+                                            && crate::session::write_bytes_atomic(
+                                                &vault_path,
+                                                raw.as_bytes(),
+                                            )
+                                            .is_ok()
+                                        {
+                                            self.emit_status_toast(
+                                                "started",
+                                                "Password Vault",
+                                                "Encrypted vault backup imported — reload page",
+                                            );
+                                        } else {
+                                            self.emit_status_toast(
+                                                "blocked",
+                                                "Password Vault",
+                                                "Blocked invalid or unencrypted vault backup",
+                                            );
+                                        }
+                                    }
+                                } else {
+                                    self.emit_status_toast(
+                                        "blocked",
+                                        "Password Vault",
+                                        "Blocked invalid backup file path",
+                                    );
+                                }
+                            }
+                        }
+                        _ => {}
                     }
                 } else {
                     log::warn!(
@@ -1940,7 +2035,7 @@ impl App {
                         "export" => {
                             let out = resolve_downloads_dir().join("sifttab-bookmarks.html");
                             let html = storage::export_bookmarks_html(&self.bookmarks);
-                            if std::fs::write(&out, html).is_ok() {
+                            if crate::session::write_bytes_atomic(&out, html.as_bytes()).is_ok() {
                                 self.emit_status_toast(
                                     "started",
                                     "sifttab-bookmarks.html",
@@ -1963,7 +2058,10 @@ impl App {
                                             }
                                         }
                                         if let Ok(json) = serde_json::to_string(&self.bookmarks) {
-                                            let _ = std::fs::write(&self.bookmarks_path, json);
+                                            let _ = crate::session::write_bytes_atomic(
+                                                &self.bookmarks_path,
+                                                json.as_bytes(),
+                                            );
                                         }
                                         if let Ok(mut c) = self.lite_cache.write() {
                                             c.bookmarks = self.bookmarks.clone();
@@ -2491,9 +2589,32 @@ impl App {
                         } catch (_) {}
                     })();"#;
                 let _ = view.evaluate_script(extract_js);
+                let proxy = self.proxy.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(180));
+                    let _ = proxy.send_event(UserEvent::FinishSleep(id));
+                });
+                return;
             }
         }
 
+        self.finalize_sleep_tab(id);
+    }
+
+    pub fn finalize_sleep_tab(&mut self, id: u32) {
+        let active_id = self.tab_manager.active_id;
+        let previous_id = self.tab_manager.previous_id;
+        let Some(tab) = self.tab_manager.get_mut(id) else {
+            return;
+        };
+        if !tab.sleeping_pending {
+            return;
+        }
+        // Abort sleep if the user switched back while waiting for SleepState IPC.
+        if Some(id) == active_id || Some(id) == previous_id || tab.no_sleep {
+            tab.sleeping_pending = false;
+            return;
+        }
         tab.view = None;
         tab.has_snapshot = false;
         tab.sleeping_pending = false;
