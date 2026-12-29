@@ -309,6 +309,18 @@
   const findClose = document.getElementById("find-close");
   const suggestionsEl = document.getElementById("suggestions");
   const adblockBadge = document.getElementById("adblock-badge");
+  const ytLiteBtn = document.getElementById("yt-lite-btn");
+  function extractYtId(url) {
+    if (!url) return null;
+    const m = String(url).match(/(?:youtube\.com\/(?:watch\?.*?v=|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/i);
+    return m ? m[1] : null;
+  }
+  if (ytLiteBtn) {
+    ytLiteBtn.addEventListener("click", () => {
+      const id = extractYtId(addressInput.value);
+      if (id) send({ type: "navigate", input: "https://www.youtube-nocookie.com/embed/" + id + "?autoplay=1" });
+    });
+  }
   const adblockText = document.getElementById("adblock-text");
   const ramBadge = document.getElementById("ram-badge");
   const heavyBadge = document.getElementById("heavy-badge");
@@ -744,6 +756,7 @@
       if (document.activeElement !== addressInput && addressInput.value !== u) {
         addressInput.value = u;
       }
+      if (ytLiteBtn) ytLiteBtn.hidden = !extractYtId(u);
       const isWhitelisted = !!msg.active_whitelisted;
       const nextBlockedText = isWhitelisted ? t("adblock_off") : String(msg.active_blocked || 0);
       if (lastBlockedText !== nextBlockedText) {

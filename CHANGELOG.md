@@ -2,6 +2,16 @@
 
 All notable changes to **SiftTab** are documented here.
 
+## [0.8.0] - 2026-12-29
+### Added
+- **YouTube `Lite` Player (PC & Android & iOS scaffold):** 1-click button on YouTube `/watch`, `/shorts`, `/live`, and `youtu.be` URLs opens `youtube-nocookie.com/embed/{id}?autoplay=1` without YouTube's heavy sidebar/comments/Polymer shell.
+- **Android TV D-Pad Focus Rings (`android/`):** visible teal focus border across toolbar icons and chips for smooth remote-control navigation on older and modern Android TVs.
+- **Android Update SHA-256 Digest (`UpdateChecker.kt`):** parses GitHub Releases asset `digest` (`sha256:...`) and indicates verified digest status in the update banner.
+- **iOS Early Scaffold (`ios/`):** added SwiftUI + `WKWebView` scaffold (HTTPS-Only, Private tabs, YouTube Lite Player) and `macos-latest` GitHub Actions `swiftc -typecheck` workflow.
+
+### Changed
+- **YouTube RAM cleanup (`src/app.rs`, `src/settings.rs`):** kept zero-risk `#cinematics` Ambient Mode hide and `content-visibility: auto`, dropped default `BackForwardCache`, and reverted `--js-flags=--max-old-space-size=384` after local testing showed no RAM win.
+
 ## [0.7.1] - 2026-12-29
 ### Added
 - **Custom start page background & dynamic accent colors (`ui/newtab.html`, `ui/app.js`, `src/app.rs`, `src/ipc.rs`, `src/settings.rs`):** pick any PNG/JPEG/WebP wallpaper on `lite://newtab`; SiftTab samples a vibrant dominant color via a 48×48 canvas, saves the resized JPEG locally (`newtab_bg.jpg`, atomic write), and live-updates `--accent` across both the start page and chrome toolbar (with a `Reset` button).

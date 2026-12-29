@@ -4,13 +4,13 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
-data class UpdateInfo(val version: String, val downloadUrl: String)
+data class UpdateInfo(val version: String, val downloadUrl: String, val sha256: String? = null)
 
 /**
  * Lightweight zero-dependency GitHub Releases update checker matching PC `src/updater.rs`.
  */
 object UpdateChecker {
-  const val CURRENT_VERSION = "0.7.3"
+  const val CURRENT_VERSION = "0.8.0"
   private const val API_URL = "https://api.github.com/repos/Muhamde21/sifttab/releases/latest"
 
   fun checkLatest(): UpdateInfo? {
@@ -30,6 +30,7 @@ object UpdateChecker {
       if (tag.isEmpty() || !isNewer(tag, CURRENT_VERSION)) return null
 
       var dlUrl = json.optString("html_url")
+      var sha256: String? = null
       val assets = json.optJSONArray("assets")
       if (assets != null) {
         for (i in 0 until assets.length()) {
@@ -37,11 +38,15 @@ object UpdateChecker {
           val name = a.optString("name")
           if (name.endsWith(".apk", ignoreCase = true)) {
             dlUrl = a.optString("browser_download_url", dlUrl)
+            val digest = a.optString("digest")
+            if (digest.startsWith("sha256:", ignoreCase = true)) {
+              sha256 = digest.substringAfter(':').trim()
+            }
             break
           }
         }
       }
-      if (dlUrl.startsWith("https://")) UpdateInfo(tag, dlUrl) else null
+      if (dlUrl.startsWith("https://")) UpdateInfo(tag, dlUrl, sha256) else null
     } catch (_: Exception) {
       null
     } finally {

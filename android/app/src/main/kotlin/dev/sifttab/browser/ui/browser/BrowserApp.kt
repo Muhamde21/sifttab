@@ -22,7 +22,10 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -193,6 +196,26 @@ fun BrowserApp(vm: BrowserViewModel) {
             )
           }
 
+          // YouTube Lite Player Chip (massive RAM drop on Watch/Shorts URLs)
+          val ytVideoId = remember(activeTab?.url) { UrlNormalizer.extractYouTubeVideoId(activeTab?.url) }
+          if (ytVideoId != null) {
+            Surface(
+              color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+              shape = RoundedCornerShape(8.dp),
+              modifier = Modifier
+                .tvFocusRing(RoundedCornerShape(8.dp), MaterialTheme.colorScheme.primary)
+                .clickable { vm.navigate("https://www.youtube-nocookie.com/embed/$ytVideoId?autoplay=1") },
+            ) {
+              Text(
+                text = "Lite",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 6.dp),
+              )
+            }
+          }
+
           // Live Adblock Shield Pill
           Surface(
             color = MaterialTheme.colorScheme.surfaceVariant,
@@ -275,7 +298,11 @@ fun BrowserApp(vm: BrowserViewModel) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             Text(
-              text = if (ar) "يتوفر تحديث جديد v${upd.version}" else "Update v${upd.version} available",
+              text = if (ar) {
+                "يتوفر تحديث v${upd.version}" + (if (upd.sha256 != null) " (SHA-256 ✓)" else "")
+              } else {
+                "Update v${upd.version} available" + (if (upd.sha256 != null) " (SHA-256 ✓)" else "")
+              },
               fontSize = 12.sp,
               fontWeight = FontWeight.SemiBold,
               color = MaterialTheme.colorScheme.primary,
@@ -412,10 +439,20 @@ fun BrowserApp(vm: BrowserViewModel) {
 }
 
 @Composable
+private fun Modifier.tvFocusRing(shape: RoundedCornerShape, color: Color): Modifier {
+  var focused by remember { mutableStateOf(false) }
+  return this
+    .onFocusChanged { focused = it.isFocused }
+    .focusable()
+    .then(if (focused) Modifier.border(2.dp, color, shape) else Modifier)
+}
+
+@Composable
 private fun ToolbarIconBox(enabled: Boolean, onClick: () -> Unit, content: @Composable () -> Unit) {
   Box(
     modifier = Modifier
       .clip(RoundedCornerShape(8.dp))
+      .tvFocusRing(RoundedCornerShape(8.dp), MaterialTheme.colorScheme.primary)
       .clickable(enabled = enabled, onClick = onClick)
       .padding(horizontal = 12.dp, vertical = 8.dp),
     contentAlignment = Alignment.Center,

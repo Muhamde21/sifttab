@@ -229,7 +229,7 @@ const TAB_INIT_SCRIPT: &str = r#"
             if ((host === "youtube.com" || host.endsWith(".youtube.com")) && !document.getElementById("sift-yt-ram")) {
                 const st = document.createElement("style");
                 st.id = "sift-yt-ram";
-                st.textContent = "ytd-masthead,tp-yt-app-drawer,ytd-miniplayer,.ytp-popup{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;}";
+                st.textContent = "ytd-masthead,tp-yt-app-drawer,ytd-miniplayer,.ytp-popup{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;}#cinematics,#cinematics-container,ytd-watch-flexy #cinematics,.ytp-gradient-top,.ytp-gradient-bottom{display:none!important;}ytd-rich-item-renderer,ytd-comment-thread-renderer,ytd-compact-video-renderer{content-visibility:auto;contain-intrinsic-size:auto 320px;}";
                 (document.head || document.documentElement).appendChild(st);
             }
             const applyHints = () => {
@@ -360,7 +360,12 @@ impl App {
         let history_path = data_root.join("history.json");
         let bookmarks_path = data_root.join("bookmarks.json");
         let settings = Settings::load_or_create(&settings_path);
-        let mut browser_flags = settings.experimental_flags.clone();
+        let mut browser_flags: Vec<String> = settings
+            .experimental_flags
+            .iter()
+            .filter(|f| *f != "--enable-features=BackForwardCache")
+            .cloned()
+            .collect();
         if !browser_flags
             .iter()
             .any(|f| f.starts_with("--media-cache-size="))

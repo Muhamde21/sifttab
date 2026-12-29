@@ -107,5 +107,11 @@ object UrlNormalizer {
     return if (hostPort.isNotEmpty() && (scheme == "http" || scheme == "https")) "$scheme://$hostPort" else ""
   }
 
+  fun extractYouTubeVideoId(url: String?): String? {
+    if (url.isNullOrBlank()) return null
+    val m = Regex("(?:youtube\\.com/(?:watch\\?.*?v=|shorts/|live/)|youtu\\.be/)([A-Za-z0-9_-]{11})", RegexOption.IGNORE_CASE).find(url)
+    return m?.groupValues?.getOrNull(1)
+  }
+
   private fun encode(q: String): String = URLEncoder.encode(q, StandardCharsets.UTF_8.name())
 }
