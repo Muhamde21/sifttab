@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <path
+        android:fillColor="#0F1115"
+        android:pathData="M0,0h320v180h-320z" />
+    <path
+        android:fillColor="#171A21"
+        android:pathData="M14,14h292v152h-292z" />
+    <!-- SiftTab mark -->
+    <path
+        android:fillColor="#12A594"
+        android:pathData="M96,58 C96,53 100,49 105,49 L155,49 C160,49 164,53 164,58 L164,72 L96,72 Z" />
+    <path
+        android:fillColor="#2DD4BF"
+        android:pathData="M96,80 L146,80 L146,92 C146,97 142,101 137,101 L105,101 C100,101 96,97 96,92 Z" />
+    <path
+        android:fillColor="#0E8A7C"
+        android:pathData="M114,109 L164,109 L164,119 C164,124 160,128 155,128 L123,128 C118,128 114,124 114,119 Z" />
+    <!-- Accent bar -->
+    <path
+        android:fillColor="#12A594"
+        android:pathData="M180,82h48v6h-48z" />
+    <path
+        android:fillColor="#2DD4BF"
+        android:pathData="M180,96h34v5h-34z" />
+</vector>

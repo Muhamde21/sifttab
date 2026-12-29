@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Stylized SiftTab layered shield / tab mark in SiftTeal -->
+    <path
+        android:fillColor="#12A594"
+        android:pathData="M30,36 C30,32.7 32.7,30 36,30 L72,30 C75.3,30 78,32.7 78,36 L78,46 L30,46 Z" />
+    <path
+        android:fillColor="#2DD4BF"
+        android:pathData="M30,52 L66,52 L66,60 C66,63.3 63.3,66 60,66 L36,66 C32.7,66 30,63.3 30,60 Z" />
+    <path
+        android:fillColor="#0E8A7C"
+        android:pathData="M42,72 L78,72 L78,74 C78,77.3 75.3,80 72,80 L48,80 C44.7,80 42,77.3 42,74 Z" />
+</vector>

@@ -1,0 +1,42 @@
+name: Android Build & Release
+
+on:
+  push:
+    branches: [ master, main ]
+    paths: [ 'android/**', '.github/workflows/android.yml' ]
+    tags: [ 'v*' ]
+  pull_request:
+    paths: [ 'android/**' ]
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+      - name: Build release APK (R8)
+        run: ./gradlew assembleRelease --no-daemon
+      - name: Rename APK with version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: cp app/build/outputs/apk/release/app-release.apk "SiftTab-Android-${GITHUB_REF_NAME}.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sifttab-android-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
+      - name: Attach APK to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${GITHUB_REF_NAME}" "SiftTab-Android-${GITHUB_REF_NAME}.apk" --clobber
