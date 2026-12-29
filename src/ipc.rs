@@ -440,6 +440,7 @@ pub fn is_ephemeral_or_error_url(url: &str) -> bool {
 }
 
 /// Percent-encodes a URL query component (UTF-8 safe).
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn encode_query_component(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for b in raw.bytes() {
@@ -479,6 +480,7 @@ pub fn decode_query_component(encoded: &str) -> String {
 }
 
 /// Builds a `lite://error` URI carrying the attempted URL and human-readable reason.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn build_error_page_url(attempted_url: &str, reason: &str) -> String {
     format!(
         "lite://error?url={}&reason={}",
