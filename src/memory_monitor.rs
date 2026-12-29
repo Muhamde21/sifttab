@@ -129,6 +129,8 @@ pub fn start_monitor(
     std::thread::Builder::new()
         .name(String::from("memory-monitor"))
         .spawn(move || {
+            // Let the first window paint finish before walking the process tree and writing CSV.
+            std::thread::sleep(Duration::from_millis(800));
             let root_pid = std::process::id();
             loop {
                 let mut report = sample_process_tree(root_pid);

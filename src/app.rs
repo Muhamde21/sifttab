@@ -164,12 +164,11 @@ impl App {
         let scale = window.scale_factor();
         let logical = size.to_logical::<u32>(scale);
 
+        let startup_t0 = Instant::now();
         let data_root = resolve_data_root();
         let settings_path = data_root.join("settings.json");
         let history_path = data_root.join("history.json");
         let bookmarks_path = data_root.join("bookmarks.json");
-        let history = storage::load_history(&history_path);
-        let bookmarks = storage::load_bookmarks(&bookmarks_path);
         let settings = Settings::load_or_create(&settings_path);
         if !settings.experimental_flags.is_empty() {
             let joined = settings.experimental_flags.join(" ");
@@ -242,7 +241,13 @@ impl App {
             Some(proxy.clone()),
         );
         let cache_dir = data_root.join("cache");
-        snapshot::cleanup_all_snapshots(&cache_dir);
+        let cache_dir_bg = cache_dir.clone();
+        std::thread::Builder::new()
+            .name(String::from("snapshot-cleanup"))
+            .spawn(move || snapshot::cleanup_all_snapshots(&cache_dir_bg))
+            .ok();
+        let history = storage::load_history(&history_path);
+        let bookmarks = storage::load_bookmarks(&bookmarks_path);
         let csv_path = data_root.join("memory_log.csv");
         let policy_log_path = data_root.join("policy_log.txt");
         let session_path = data_root.join("session.json");
@@ -344,7 +349,11 @@ impl App {
         if !app.restore_session() {
             app.create_tab(Some(DEFAULT_HOME_URL.to_string()), true)?;
         }
-        log::info!("App initialized with {} tabs", app.tab_manager.tabs.len());
+        log::info!(
+            "App initialized with {} tabs in {} ms",
+            app.tab_manager.tabs.len(),
+            startup_t0.elapsed().as_millis()
+        );
         Ok(app)
     }
 
@@ -2027,6 +2036,21 @@ impl App {
                         });
                     }
                 }
+            }
+        }
+
+        // Open any positional http/https URL passed on the command line (e.g. OS link clicks / .desktop %U).
+        for arg in args.iter().skip(1) {
+            if crate::ipc::is_allowed_external_new_tab(arg) {
+                let first_id = self.tab_manager.tabs.first().map(|t| t.id).unwrap_or(1);
+                if let Ok(v) = self.build_tab_webview(first_id, arg, true) {
+                    if let Some(first) = self.tab_manager.tabs.first_mut() {
+                        first.view = Some(v);
+                        first.url = arg.clone();
+                    }
+                }
+                self.sync_ui();
+                break;
             }
         }
     }

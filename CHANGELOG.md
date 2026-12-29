@@ -2,6 +2,13 @@
 
 All notable changes to **SiftTab** are documented here.
 
+## [0.5.7] - 2026-12-29
+### Performance
+- **Faster startup (`src/app.rs`, `src/memory_monitor.rs`):** moved `cleanup_all_snapshots` to a background thread, deferred `history.json`/`bookmarks.json` reads until after `chrome_view` creation, added an `800ms` initial settle delay before the first `memory_monitor` process-tree walk, and logged `App initialized ... in X ms`.
+
+### Added
+- **CLI URL opening (`src/app.rs`):** passing an `http://` or `https://` URL on the command line (validated via `is_allowed_external_new_tab`) now opens it in the first tab (supports OS link clicks / Linux `.desktop %U`).
+
 ## [0.5.6] - 2026-12-29
 ### Performance
 - **Back/Forward Cache (`src/settings.rs`):** enabled `--enable-features=BackForwardCache` in default WebView2 flags for instant history navigation.
