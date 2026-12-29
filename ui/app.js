@@ -856,10 +856,33 @@
         ramBadge.title = nextRamTitle;
       }
     } else if (msg.type === "set_accent_color") {
+      const root = document.documentElement.style;
       if (msg.color && /^#[0-9a-fA-F]{6}$/.test(msg.color)) {
-        document.documentElement.style.setProperty("--accent", msg.color);
+        const r = parseInt(msg.color.slice(1, 3), 16) / 255;
+        const g = parseInt(msg.color.slice(3, 5), 16) / 255;
+        const b = parseInt(msg.color.slice(5, 7), 16) / 255;
+        const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+        let h = 0;
+        if (d > 0) {
+          if (mx === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60;
+          else if (mx === g) h = ((b - r) / d + 2) * 60;
+          else h = ((r - g) / d + 4) * 60;
+        }
+        const isLight = document.documentElement.dataset.theme === "light";
+        root.setProperty("--accent", msg.color);
+        if (isLight) {
+          root.setProperty("--bg", `hsl(${h.toFixed(0)}, 26%, 96%)`);
+          root.setProperty("--surface", `hsl(${h.toFixed(0)}, 22%, 99%)`);
+          root.setProperty("--surface-2", `hsl(${h.toFixed(0)}, 24%, 92%)`);
+          root.setProperty("--border", `hsl(${h.toFixed(0)}, 18%, 84%)`);
+        } else {
+          root.setProperty("--bg", `hsl(${h.toFixed(0)}, 24%, 8%)`);
+          root.setProperty("--surface", `hsl(${h.toFixed(0)}, 22%, 12%)`);
+          root.setProperty("--surface-2", `hsl(${h.toFixed(0)}, 20%, 16%)`);
+          root.setProperty("--border", `hsl(${h.toFixed(0)}, 18%, 22%)`);
+        }
       } else {
-        document.documentElement.style.removeProperty("--accent");
+        ["--accent", "--bg", "--surface", "--surface-2", "--border"].forEach((k) => root.removeProperty(k));
       }
     } else if (msg.type === "set_theme" && msg.theme) {
       document.documentElement.dataset.theme = msg.theme;

@@ -42,7 +42,37 @@ fun SiftTabTheme(
   content: @Composable () -> Unit,
 ) {
   val base = if (darkTheme) SiftDarkScheme else SiftLightScheme
-  val scheme = if (accentOverride != null) base.copy(primary = accentOverride) else base
+  val scheme = if (accentOverride != null) {
+    val hsv = FloatArray(3)
+    android.graphics.Color.RGBToHSV(
+      (accentOverride.red * 255).toInt(),
+      (accentOverride.green * 255).toInt(),
+      (accentOverride.blue * 255).toInt(),
+      hsv,
+    )
+    val h = hsv[0]
+    if (darkTheme) {
+      base.copy(
+        primary = accentOverride,
+        secondary = accentOverride,
+        background = Color(android.graphics.Color.HSVToColor(floatArrayOf(h, 0.28f, 0.09f))),
+        surface = Color(android.graphics.Color.HSVToColor(floatArrayOf(h, 0.26f, 0.13f))),
+        surfaceVariant = Color(android.graphics.Color.HSVToColor(floatArrayOf(h, 0.24f, 0.18f))),
+        outline = Color(android.graphics.Color.HSVToColor(floatArrayOf(h, 0.22f, 0.26f))),
+      )
+    } else {
+      base.copy(
+        primary = accentOverride,
+        secondary = accentOverride,
+        background = Color(android.graphics.Color.HSVToColor(floatArrayOf(h, 0.08f, 0.97f))),
+        surface = Color(android.graphics.Color.HSVToColor(floatArrayOf(h, 0.05f, 0.99f))),
+        surfaceVariant = Color(android.graphics.Color.HSVToColor(floatArrayOf(h, 0.11f, 0.92f))),
+        outline = Color(android.graphics.Color.HSVToColor(floatArrayOf(h, 0.14f, 0.84f))),
+      )
+    }
+  } else {
+    base
+  }
   MaterialTheme(
     colorScheme = scheme,
     typography = Typography,
