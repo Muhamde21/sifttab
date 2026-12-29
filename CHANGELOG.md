@@ -2,6 +2,10 @@
 
 All notable changes to **SiftTab** are documented here.
 
+## [0.7.1] - 2026-12-29
+### Added
+- **Custom start page background & dynamic accent colors (`ui/newtab.html`, `ui/app.js`, `src/app.rs`, `src/ipc.rs`, `src/settings.rs`):** pick any PNG/JPEG/WebP wallpaper on `lite://newtab`; SiftTab samples a vibrant dominant color via a 48×48 canvas, saves the resized JPEG locally (`newtab_bg.jpg`, atomic write), and live-updates `--accent` across both the start page and chrome toolbar (with a `Reset` button).
+
 ## [0.6.1] - 2026-12-29
 ### Performance
 - **Release binary & hot-path optimization (`Cargo.toml`, `src/adblock.rs`, `src/memory_monitor.rs`, `src/app.rs`, `ui/index.html`, `ui/app.js`):**

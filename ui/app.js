@@ -855,6 +855,12 @@
         lastRamTitle = nextRamTitle;
         ramBadge.title = nextRamTitle;
       }
+    } else if (msg.type === "set_accent_color") {
+      if (msg.color && /^#[0-9a-fA-F]{6}$/.test(msg.color)) {
+        document.documentElement.style.setProperty("--accent", msg.color);
+      } else {
+        document.documentElement.style.removeProperty("--accent");
+      }
     } else if (msg.type === "set_theme" && msg.theme) {
       document.documentElement.dataset.theme = msg.theme;
     } else if (msg.type === "permission_prompt") {

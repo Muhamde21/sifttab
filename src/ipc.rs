@@ -138,6 +138,11 @@ pub enum PageToRust {
     NewTabSearch {
         query: String,
     },
+    NewTabBgCommand {
+        action: String,
+        data_url: Option<String>,
+        accent: Option<String>,
+    },
     PermissionCommand {
         action: String,
         origin: Option<String>,
@@ -195,6 +200,7 @@ pub enum RustToUi {
     ToggleFindBar,
     ToggleBookmarksBar,
     SetTheme { theme: String },
+    SetAccentColor { color: Option<String> },
 }
 
 /// Converts user address-bar input into a navigable URL or search query.

@@ -42,6 +42,8 @@ pub struct Settings {
     pub skipped_update_version: Option<String>,
     pub ui_lang: String,
     pub theme: String,
+    #[serde(default)]
+    pub accent_color: Option<String>,
     pub site_permissions: Vec<SitePermission>,
 }
 
@@ -82,6 +84,7 @@ impl Default for Settings {
             skipped_update_version: None,
             ui_lang: String::from("en"),
             theme: String::from("dark"),
+            accent_color: None,
             site_permissions: Vec::new(),
         }
     }

@@ -1,6 +1,6 @@
 [package]
 name = "sifttab"
-version = "0.6.1"
+version = "0.7.1"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 description = "SiftTab — ultra-light Windows & Linux browser built with Rust, WebView2, and WebKitGTK"

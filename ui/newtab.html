@@ -78,6 +78,37 @@
     }
 
     /* Subtle festive corner toggle */
+    .bg-controls {
+      position: fixed;
+      top: 14px;
+      left: 14px;
+      z-index: 3;
+      display: inline-flex;
+      gap: 6px;
+    }
+    .bg-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 6px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: color-mix(in srgb, var(--surface) 88%, transparent);
+      color: var(--muted);
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .bg-btn:hover { border-color: var(--accent); color: var(--fg); }
+    body.has-custom-bg {
+      background-size: cover;
+      background-position: center;
+      background-repeat: no-repeat;
+      background-attachment: fixed;
+    }
+    body.has-custom-bg .hero {
+      background: color-mix(in srgb, var(--surface) 78%, transparent);
+      backdrop-filter: blur(8px);
+    }
     .snow-toggle {
       position: fixed;
       top: 14px;
@@ -309,6 +340,12 @@
     <span class="flake" style="left:97%;width:3px;height:3px;--dur:14.2s;--delay:-12s;--drift:-12px"></span>
   </div>
 
+  <div class="bg-controls">
+    <button type="button" class="bg-btn" id="bg-pick-btn" title="Choose start page background">Background</button>
+    <button type="button" class="bg-btn" id="bg-reset-btn" hidden title="Reset background and accent color">Reset</button>
+    <input type="file" id="bg-file-input" accept="image/png,image/jpeg,image/webp" hidden />
+  </div>
+
   <button type="button" class="snow-toggle" id="snow-toggle" title="Toggle snow">
     <span>❄</span><span id="snow-label">Snow On</span>
   </button>
@@ -405,6 +442,105 @@
         else if (!v.includes(" ") && v.includes(".")) location.href = "https://" + v;
         else location.href = "https://duckduckgo.com/?q=" + encodeURIComponent(v);
       });
+
+      // Custom start-page background + automatic dominant accent color extraction
+      var bgPick = document.getElementById("bg-pick-btn");
+      var bgReset = document.getElementById("bg-reset-btn");
+      var bgInput = document.getElementById("bg-file-input");
+
+      function applyAccent(hex) {
+        if (hex && /^#[0-9a-fA-F]{6}$/.test(hex)) {
+          document.documentElement.style.setProperty("--accent", hex);
+        } else {
+          document.documentElement.style.removeProperty("--accent");
+        }
+      }
+      function applyBgUrl(url) {
+        if (url) {
+          document.body.style.backgroundImage = "linear-gradient(rgba(10,12,16,0.38),rgba(10,12,16,0.48)),url(" + url + ")";
+          document.body.classList.add("has-custom-bg");
+          if (bgReset) bgReset.hidden = false;
+        } else {
+          document.body.style.backgroundImage = "";
+          document.body.classList.remove("has-custom-bg");
+          if (bgReset) bgReset.hidden = true;
+        }
+      }
+      // Load saved background & accent on open
+      try {
+        var savedAccent = localStorage.getItem("sift_accent");
+        if (savedAccent) applyAccent(savedAccent);
+        var probe = new Image();
+        probe.onload = function () { applyBgUrl("lite://newtab-bg.jpg?t=" + Date.now()); };
+        probe.src = "lite://newtab-bg.jpg";
+      } catch (_) {}
+
+      function pickDominantHex(img) {
+        var cv = document.createElement("canvas");
+        cv.width = 48; cv.height = 48;
+        var ctx = cv.getContext("2d");
+        ctx.drawImage(img, 0, 0, 48, 48);
+        var data = ctx.getImageData(0, 0, 48, 48).data;
+        var rSum = 0, gSum = 0, bSum = 0, wSum = 0;
+        for (var i = 0; i < data.length; i += 4) {
+          var r = data[i], g = data[i + 1], b = data[i + 2];
+          var max = Math.max(r, g, b), min = Math.min(r, g, b);
+          var sat = max === 0 ? 0 : (max - min) / max;
+          var lum = (r + g + b) / 3;
+          if (lum < 32 || lum > 228 || sat < 0.16) continue;
+          var w = sat * 2 + 0.2;
+          rSum += r * w; gSum += g * w; bSum += b * w; wSum += w;
+        }
+        if (wSum === 0) return "#12a594";
+        function hx(n) { return Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, "0"); }
+        return "#" + hx(rSum / wSum) + hx(gSum / wSum) + hx(bSum / wSum);
+      }
+
+      if (bgPick && bgInput) {
+        bgPick.addEventListener("click", function () { bgInput.click(); });
+        bgInput.addEventListener("change", function () {
+          var file = bgInput.files && bgInput.files[0];
+          if (!file) return;
+          var reader = new FileReader();
+          reader.onload = function () {
+            var img = new Image();
+            img.onload = function () {
+              var accent = pickDominantHex(img);
+              var maxW = 1920, maxH = 1080;
+              var sc = Math.min(1, maxW / img.width, maxH / img.height);
+              var cv = document.createElement("canvas");
+              cv.width = Math.max(1, Math.round(img.width * sc));
+              cv.height = Math.max(1, Math.round(img.height * sc));
+              cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+              var dataUrl = cv.toDataURL("image/jpeg", 0.84);
+              applyAccent(accent);
+              applyBgUrl(dataUrl);
+              try { localStorage.setItem("sift_accent", accent); } catch (_) {}
+              if (window.ipc && window.ipc.postMessage) {
+                window.ipc.postMessage(JSON.stringify({
+                  type: "new_tab_bg_command",
+                  action: "set",
+                  data_url: dataUrl,
+                  accent: accent
+                }));
+              }
+            };
+            img.src = reader.result;
+          };
+          reader.readAsDataURL(file);
+          bgInput.value = "";
+        });
+      }
+      if (bgReset) {
+        bgReset.addEventListener("click", function () {
+          applyAccent(null);
+          applyBgUrl(null);
+          try { localStorage.removeItem("sift_accent"); } catch (_) {}
+          if (window.ipc && window.ipc.postMessage) {
+            window.ipc.postMessage(JSON.stringify({ type: "new_tab_bg_command", action: "reset", data_url: null, accent: null }));
+          }
+        });
+      }
     })();
   </script>
 </body>

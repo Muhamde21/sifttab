@@ -648,6 +648,19 @@ impl App {
             })
             .with_custom_protocol("lite".into(), move |_webview_id, req| {
                 let uri = req.uri().to_string();
+                if uri.contains("newtab-bg.jpg") {
+                    let bg_path = resolve_data_root().join("newtab_bg.jpg");
+                    if let Ok(bytes) = std::fs::read(&bg_path) {
+                        return Response::builder()
+                            .header(CONTENT_TYPE, "image/jpeg")
+                            .body(std::borrow::Cow::Owned(bytes))
+                            .unwrap_or_else(|_| Response::new(std::borrow::Cow::Owned(Vec::new())));
+                    }
+                    return Response::builder()
+                        .status(404)
+                        .body(std::borrow::Cow::Owned(Vec::new()))
+                        .unwrap_or_else(|_| Response::new(std::borrow::Cow::Owned(Vec::new())));
+                }
                 let body = if let Ok(c) = lite_cache.read() {
                     let ar = c.settings.ui_lang == "ar";
                     if uri.contains("error") {
@@ -750,14 +763,19 @@ impl App {
                 }
             })
             .with_ipc_handler(move |req| {
-                if req.body().len() > 32 * 1024 {
+                let sender_uri = req.uri().to_string();
+                let max_bytes = if crate::ipc::is_lite_page_origin(&sender_uri, "newtab") {
+                    2 * 1024 * 1024
+                } else {
+                    32 * 1024
+                };
+                if req.body().len() > max_bytes {
                     log::warn!(
                         "Dropped oversized page IPC payload ({} bytes)",
                         req.body().len()
                     );
                     return;
                 }
-                let sender_uri = req.uri().to_string();
                 match serde_json::from_str::<PageToRust>(req.body()) {
                     Ok(msg) => {
                         if let Err(err) = page_proxy.send_event(UserEvent::PageMessage {
@@ -806,6 +824,17 @@ impl App {
                     let _ = self.chrome_view.evaluate_script(&format!(
                         "window.__onRustMessage({{\"type\":\"set_theme\",\"theme\":\"{theme}\"}});"
                     ));
+                }
+                if let Some(color) = &self.settings.accent_color {
+                    if is_valid_hex_color(color) {
+                        if let Ok(payload) = serde_json::to_string(&RustToUi::SetAccentColor {
+                            color: Some(color.clone()),
+                        }) {
+                            let _ = self
+                                .chrome_view
+                                .evaluate_script(&format!("window.__onRustMessage({payload});"));
+                        }
+                    }
                 }
                 self.sync_ui();
             }
@@ -1918,6 +1947,65 @@ impl App {
                     log::warn!(
                         "Blocked unauthorized new_tab_search IPC from tab {tab_id} ({sender_uri})"
                     );
+                }
+            }
+            PageToRust::NewTabBgCommand {
+                action,
+                data_url,
+                accent,
+            } => {
+                let is_nt_origin = crate::ipc::is_lite_page_origin(sender_uri, "newtab")
+                    && self.tab_manager.active_id == Some(tab_id);
+                if !is_nt_origin {
+                    log::warn!(
+                        "Blocked unauthorized new_tab_bg_command IPC from tab {tab_id} ({sender_uri})"
+                    );
+                    return;
+                }
+                let bg_path = resolve_data_root().join("newtab_bg.jpg");
+                match action.as_str() {
+                    "set" => {
+                        if let Some(url) = data_url {
+                            if let Some(b64) = url.strip_prefix("data:image/jpeg;base64,") {
+                                if let Some(bytes) = decode_base64_simple(b64) {
+                                    if bytes.len() <= 1_500_000
+                                        && bytes.starts_with(&[0xFF, 0xD8, 0xFF])
+                                    {
+                                        let _ = crate::session::write_bytes_atomic(&bg_path, &bytes);
+                                    }
+                                }
+                            }
+                        }
+                        let clean_accent = accent.filter(|c| is_valid_hex_color(c));
+                        self.settings.accent_color = clean_accent.clone();
+                        self.settings.save(&self.settings_path);
+                        if let Ok(mut c) = self.lite_cache.write() {
+                            c.settings = self.settings.clone();
+                        }
+                        if let Ok(payload) = serde_json::to_string(&RustToUi::SetAccentColor {
+                            color: clean_accent,
+                        }) {
+                            let _ = self
+                                .chrome_view
+                                .evaluate_script(&format!("window.__onRustMessage({payload});"));
+                        }
+                    }
+                    "reset" => {
+                        let _ = std::fs::remove_file(&bg_path);
+                        self.settings.accent_color = None;
+                        self.settings.save(&self.settings_path);
+                        if let Ok(mut c) = self.lite_cache.write() {
+                            c.settings = self.settings.clone();
+                        }
+                        if let Ok(payload) =
+                            serde_json::to_string(&RustToUi::SetAccentColor { color: None })
+                        {
+                            let _ = self
+                                .chrome_view
+                                .evaluate_script(&format!("window.__onRustMessage({payload});"));
+                        }
+                    }
+                    _ => {}
                 }
             }
             PageToRust::PermissionCommand {
@@ -3910,6 +3998,47 @@ fn is_page_meta_url_trusted(sender_uri: &str, reported_url: &str) -> bool {
         return false;
     };
     sender_scheme == reported_scheme && sender_host.eq_ignore_ascii_case(reported_host)
+}
+
+fn decode_base64_simple(input: &str) -> Option<Vec<u8>> {
+    fn val(b: u8) -> Option<u32> {
+        match b {
+            b'A'..=b'Z' => Some((b - b'A') as u32),
+            b'a'..=b'z' => Some((b - b'a' + 26) as u32),
+            b'0'..=b'9' => Some((b - b'0' + 52) as u32),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let clean: Vec<u8> = input
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .collect();
+    let mut out = Vec::with_capacity(clean.len() * 3 / 4);
+    for chunk in clean.chunks(4) {
+        if chunk.len() < 4 {
+            return None;
+        }
+        let a = val(chunk[0])?;
+        let b = val(chunk[1])?;
+        let c = if chunk[2] == b'=' { 0 } else { val(chunk[2])? };
+        let d = if chunk[3] == b'=' { 0 } else { val(chunk[3])? };
+        let n = (a << 18) | (b << 12) | (c << 6) | d;
+        out.push(((n >> 16) & 0xFF) as u8);
+        if chunk[2] != b'=' {
+            out.push(((n >> 8) & 0xFF) as u8);
+        }
+        if chunk[3] != b'=' {
+            out.push((n & 0xFF) as u8);
+        }
+    }
+    Some(out)
+}
+
+fn is_valid_hex_color(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 7 && b[0] == b'#' && b[1..].iter().all(|c| c.is_ascii_hexdigit())
 }
 
 /// Rejects plaintext or malformed payloads so `vault.enc.json` can only store
