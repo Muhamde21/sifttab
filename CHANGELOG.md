@@ -2,6 +2,12 @@
 
 All notable changes to **SiftTab** are documented here.
 
+## [0.5.5] - 2026-12-29
+### Added
+- **Start page IPC search (`ui/newtab.html`, `src/ipc.rs`, `src/app.rs`):** routed search submissions through origin-checked `PageToRust::NewTabSearch` so the configured search engine, bangs (`!gh`, `!yt`, `!w`, `!rs`, `!ddg`), `localhost`, `lite://`, and `HTTPS-Only` work from the start page.
+- **Unified persistent theme (`src/settings.rs`, `src/ipc.rs`, `src/app.rs`, `ui/app.js`):** added `UiToRust::SetTheme` and persisted `settings.theme` (`dark`/`light`), syncing window background, chrome, `lite_cache`, and open `lite://` tabs.
+- **CI checks (`.github/workflows/ci.yml`):** added PowerShell syntax validation for `scripts/install.ps1` and JSON validation for `packaging/scoop/sifttab.json`.
+
 ## [0.5.4] - 2026-12-29
 ### Added
 - **Floating Downloads popup controls (`ui/dl_popup.html`, `src/ipc.rs`, `src/app.rs`):** added Pause, Resume, and Cancel buttons directly inside the floating Downloads overlay via allowlisted `UiToRust::DownloadControl`.

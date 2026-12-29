@@ -899,7 +899,9 @@
 
   themeBtn.addEventListener("click", () => {
     const cur = document.documentElement.dataset.theme;
-    document.documentElement.dataset.theme = cur === "dark" ? "light" : "dark";
+    const next = cur === "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    send({ type: "set_theme", theme: next });
   });
 
   addressForm.addEventListener("submit", (e) => {

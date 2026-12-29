@@ -396,6 +396,10 @@
         e.preventDefault();
         var v = document.getElementById("q").value.trim();
         if (!v) return;
+        if (window.ipc && window.ipc.postMessage) {
+          window.ipc.postMessage(JSON.stringify({ type: "new_tab_search", query: v }));
+          return;
+        }
         if (/^(https?|lite):\/\//i.test(v)) location.href = v;
         else if (/^(localhost(:\d+)?|\[::1\](:\d+)?|[a-z0-9.-]+:\d+)(\/|$|\?|#)/i.test(v)) location.href = "http://" + v;
         else if (!v.includes(" ") && v.includes(".")) location.href = "https://" + v;

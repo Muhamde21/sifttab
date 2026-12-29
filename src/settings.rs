@@ -34,6 +34,7 @@ pub struct Settings {
     pub update_check_enabled: bool,
     pub skipped_update_version: Option<String>,
     pub ui_lang: String,
+    pub theme: String,
 }
 
 impl Default for Settings {
@@ -70,6 +71,7 @@ impl Default for Settings {
             update_check_enabled: true,
             skipped_update_version: None,
             ui_lang: String::from("en"),
+            theme: String::from("dark"),
         }
     }
 }

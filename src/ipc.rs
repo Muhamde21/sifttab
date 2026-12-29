@@ -33,6 +33,7 @@ pub enum UiToRust {
     TabAction { id: u32, action: String },
     ToggleFullscreen,
     ToggleZenMode,
+    SetTheme { theme: String },
     OpenDevTools,
     SetChromeExtraHeight { extra_h: u32 },
     CloseTab { id: u32 },
@@ -134,6 +135,9 @@ pub enum PageToRust {
         action: String,
         name: Option<String>,
     },
+    NewTabSearch {
+        query: String,
+    },
 }
 
 /// State sync payload sent from Rust to the top chrome UI WebView.
@@ -181,6 +185,7 @@ pub enum RustToUi {
     ToggleQuickSwitcher,
     ToggleFindBar,
     ToggleBookmarksBar,
+    SetTheme { theme: String },
 }
 
 /// Converts user address-bar input into a navigable URL or search query.

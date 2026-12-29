@@ -645,6 +645,11 @@ pub fn render_about_html(ar: bool) -> String {
 pub fn render_whats_new_html(ar: bool) -> String {
     let lang_dir = dir_attr(ar);
     let title = tr(ar, "What's New in SiftTab", "ما الجديد في SiftTab");
+    let v055 = tr(
+        ar,
+        "Start page search now routes through Rust IPC (uses your configured search engine, bangs like !gh/!yt, localhost, and HTTPS-Only). Unified Light/Dark theme now persists and syncs across chrome and all lite:// pages. Added CI checks for install.ps1 and Scoop manifest.",
+        "بحث صفحة البداية يمر الآن عبر Rust IPC (يستخدم محرك البحث المختار واختصارات !gh/!yt و localhost و HTTPS-Only). توحيد وحفظ الثيم الفاتح/الداكن ومزامنته بين الشريط العلوي وكل صفحات lite://. إضافة فحوصات CI لـ install.ps1 و Scoop.",
+    );
     let v054 = tr(
         ar,
         "Floating Downloads popup now includes Pause, Resume, and Cancel controls. Added lite://whats-new and expanded security regression tests.",
@@ -672,6 +677,7 @@ pub fn render_whats_new_html(ar: bool) -> String {
         h3{{margin:0 0 6px;color:#12a594;font-size:15px;}} p{{margin:0;color:#d6dce6;font-size:14px;}}\
         a{{color:#12a594;text-decoration:none;}}</style></head><body>\
         <h2>{title}</h2>\
+        <div class='card'><h3>v0.5.5</h3><p>{v055}</p></div>\
         <div class='card'><h3>v0.5.4</h3><p>{v054}</p></div>\
         <div class='card'><h3>v0.5.3</h3><p>{v053}</p></div>\
         <div class='card'><h3>v0.5.1</h3><p>{v051}</p></div>\

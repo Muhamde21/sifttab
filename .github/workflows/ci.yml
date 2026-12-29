@@ -19,6 +19,7 @@ jobs:
           node-version: "22"
       - run: node --check ui/app.js
       - run: bash -n scripts/install.sh
+      - run: node -e "JSON.parse(require('fs').readFileSync('packaging/scoop/sifttab.json','utf8'))"
 
   check-windows:
     runs-on: windows-latest
@@ -30,6 +31,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy -- -D warnings
       - run: cargo test
+      - name: Validate install.ps1 syntax
+        shell: pwsh
+        run: |
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile('scripts/install.ps1', [ref]$null, [ref]$errors) | Out-Null
+          if ($errors -and $errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_.ToString() }; exit 1 }
 
   check-linux:
     runs-on: ubuntu-latest
@@ -45,6 +52,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy -- -D warnings
       - run: cargo test
+      - name: Validate install.ps1 syntax
+        shell: pwsh
+        run: |
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile('scripts/install.ps1', [ref]$null, [ref]$errors) | Out-Null
+          if ($errors -and $errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_.ToString() }; exit 1 }
       - name: Linux startup smoke test (Xvfb)
         run: |
           cargo build --locked

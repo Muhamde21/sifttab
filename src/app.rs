@@ -187,9 +187,19 @@ impl App {
         let ui_proxy = proxy.clone();
 
         let args: Vec<String> = std::env::args().collect();
-        let initial_dark = !args
+        let cli_light = args
             .windows(2)
             .any(|w| w[0] == "--theme" && w[1] == "light");
+        let cli_dark = args
+            .windows(2)
+            .any(|w| w[0] == "--theme" && w[1] == "dark");
+        let initial_dark = if cli_light {
+            false
+        } else if cli_dark {
+            true
+        } else {
+            settings.theme != "light"
+        };
         webview2_ext::set_window_background(&window, initial_dark);
         let chrome_view = WebViewBuilder::with_web_context(&mut web_context)
             .with_bounds(chrome_rect(logical.width))
@@ -1170,6 +1180,34 @@ impl App {
                 let _ = self.chrome_view.set_visible(!self.zen_mode);
                 self.resize();
             }
+            UiToRust::SetTheme { theme } => {
+                let norm = if theme == "light" { "light" } else { "dark" };
+                self.dark_mode = norm == "dark";
+                self.settings.theme = norm.to_string();
+                self.settings.save(&self.settings_path);
+                if let Ok(mut c) = self.lite_cache.write() {
+                    c.dark_mode = self.dark_mode;
+                }
+                webview2_ext::set_window_background(&self.window, self.dark_mode);
+                webview2_ext::set_default_background(&self.chrome_view, self.dark_mode);
+                for t in &self.tab_manager.tabs {
+                    if let Some(v) = &t.view {
+                        webview2_ext::set_default_background(v, self.dark_mode);
+                        if t.url.starts_with("lite://") {
+                            let _ = v.evaluate_script(&format!(
+                                "document.documentElement.dataset.theme='{norm}';"
+                            ));
+                        }
+                    }
+                }
+                if let Ok(payload) = serde_json::to_string(&RustToUi::SetTheme {
+                    theme: norm.to_string(),
+                }) {
+                    let _ = self
+                        .chrome_view
+                        .evaluate_script(&format!("window.__onRustMessage({payload});"));
+                }
+            }
             UiToRust::OpenDevTools => {
                 if let Some(active) = self.tab_manager.active() {
                     if let Some(ref view) = active.view {
@@ -1721,6 +1759,22 @@ impl App {
                 } else {
                     log::warn!(
                         "Blocked unauthorized workspace_command IPC from tab {tab_id} ({sender_uri})"
+                    );
+                }
+            }
+            PageToRust::NewTabSearch { query } => {
+                let is_nt_origin = crate::ipc::is_lite_page_origin(sender_uri, "newtab")
+                    && self.tab_manager.active_id == Some(tab_id);
+                if is_nt_origin {
+                    let q = query.trim();
+                    if !q.is_empty() {
+                        self.handle_ui_message(UiToRust::Navigate {
+                            input: q.to_string(),
+                        });
+                    }
+                } else {
+                    log::warn!(
+                        "Blocked unauthorized new_tab_search IPC from tab {tab_id} ({sender_uri})"
                     );
                 }
             }
