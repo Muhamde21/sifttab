@@ -1837,12 +1837,18 @@ impl App {
                                     .site_permissions
                                     .retain(|p| !(p.origin == o && p.kind == k));
                                 self.settings.save(&self.settings_path);
+                                if let Ok(mut c) = self.lite_cache.write() {
+                                    c.settings = self.settings.clone();
+                                }
                                 self.sync_ui();
                             }
                         }
                         "clear_all" => {
                             self.settings.site_permissions.clear();
                             self.settings.save(&self.settings_path);
+                            if let Ok(mut c) = self.lite_cache.write() {
+                                c.settings = self.settings.clone();
+                            }
                             self.sync_ui();
                         }
                         _ => {}
@@ -1858,15 +1864,17 @@ impl App {
                     && self.tab_manager.active_id == Some(tab_id);
                 if is_pw_origin && action == "save" {
                     if let Some(blob) = payload {
-                        if blob.len() <= 2 * 1024 * 1024
-                            && serde_json::from_str::<serde_json::Value>(&blob).is_ok()
-                        {
+                        if is_valid_encrypted_vault_blob(&blob) {
                             let vault_path = resolve_data_root().join("vault.enc.json");
                             if let Err(err) =
                                 crate::session::write_bytes_atomic(&vault_path, blob.as_bytes())
                             {
                                 log::warn!("Failed to save encrypted vault: {err}");
                             }
+                        } else {
+                            log::warn!(
+                                "Rejected invalid or unencrypted vault payload from tab {tab_id}"
+                            );
                         }
                     }
                 } else {
@@ -3636,6 +3644,37 @@ fn is_page_meta_url_trusted(sender_uri: &str, reported_url: &str) -> bool {
     sender_origin == reported_origin
 }
 
+/// Rejects plaintext or malformed payloads so `vault.enc.json` can only store
+/// an encrypted AES-256-GCM + PBKDF2-SHA256 envelope (`v=1`, base64 `salt`/`iv`/`ct`).
+fn is_valid_encrypted_vault_blob(blob: &str) -> bool {
+    if blob.len() > 2 * 1024 * 1024 {
+        return false;
+    }
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(blob) else {
+        return false;
+    };
+    let Some(obj) = val.as_object() else {
+        return false;
+    };
+    if obj.get("v").and_then(|v| v.as_u64()) != Some(1) {
+        return false;
+    }
+    let allowed = ["v", "salt", "iv", "ct", "kdf", "iters", "enc", "sha256"];
+    if obj.keys().any(|k| !allowed.contains(&k.as_str())) {
+        return false;
+    }
+    let is_b64 = |key: &str, min_len: usize| -> bool {
+        obj.get(key)
+            .and_then(|v| v.as_str())
+            .is_some_and(|s| {
+                s.len() >= min_len
+                    && s.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+            })
+    };
+    is_b64("salt", 20) && is_b64("iv", 16) && is_b64("ct", 20)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3682,6 +3721,33 @@ mod tests {
         assert!(!is_page_meta_url_trusted(
             "https://evil.com/",
             "javascript:alert(1)"
+        ));
+    }
+
+    #[test]
+    fn encrypted_vault_rejects_plaintext_and_bad_envelopes() {
+        // Plaintext array of passwords must be rejected
+        assert!(!is_valid_encrypted_vault_blob(
+            r#"[{"site":"github.com","user":"a","pass":"secret"}]"#
+        ));
+        // Object with unexpected plaintext key must be rejected
+        assert!(!is_valid_encrypted_vault_blob(
+            r#"{"v":1,"salt":"AAAAAAAAAAAAAAAAAAAAAAAA","iv":"AAAAAAAAAAAAAAAA","ct":"BBBBBBBBBBBBBBBBBBBBBBBB","pass":"leak"}"#
+        ));
+        // Missing iv or short salt must be rejected
+        assert!(!is_valid_encrypted_vault_blob(
+            r#"{"v":1,"salt":"AAAA","iv":"AAAAAAAAAAAAAAAA","ct":"BBBBBBBBBBBBBBBBBBBBBBBB"}"#
+        ));
+        // Wrong version or non-base64 chars must be rejected
+        assert!(!is_valid_encrypted_vault_blob(
+            r#"{"v":2,"salt":"AAAAAAAAAAAAAAAAAAAAAAAA","iv":"AAAAAAAAAAAAAAAA","ct":"BBBBBBBBBBBBBBBBBBBBBBBB"}"#
+        ));
+        assert!(!is_valid_encrypted_vault_blob(
+            r#"{"v":1,"salt":"AAAAAAAAAAAAAAAAAAAA<sc>","iv":"AAAAAAAAAAAAAAAA","ct":"BBBBBBBBBBBBBBBBBBBBBBBB"}"#
+        ));
+        // Valid AES-256-GCM + PBKDF2-SHA256 envelope passes
+        assert!(is_valid_encrypted_vault_blob(
+            r#"{"v":1,"kdf":"PBKDF2-SHA256","iters":200000,"enc":"AES-256-GCM","salt":"AAAAAAAAAAAAAAAAAAAAAAAA","iv":"AAAAAAAAAAAAAAAA","ct":"BBBBBBBBBBBBBBBBBBBBBBBB"}"#
         ));
     }
 }

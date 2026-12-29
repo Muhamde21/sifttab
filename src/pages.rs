@@ -843,7 +843,7 @@ async function persistVault() {{
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const data = new TextEncoder().encode(JSON.stringify(vaultItems));
   const ct = await crypto.subtle.encrypt({{name:'AES-GCM',iv}}, vaultKey, data);
-  const blob = JSON.stringify({{v:1,salt:b64(vaultSalt),iv:b64(iv),ct:b64(ct)}});
+  const blob = JSON.stringify({{v:1,kdf:'PBKDF2-SHA256',iters:200000,enc:'AES-256-GCM',salt:b64(vaultSalt),iv:b64(iv),ct:b64(ct)}});
   window.ipc.postMessage(JSON.stringify({{type:'password_vault_command',action:'save',payload:blob}}));
 }}
 async function addEntry() {{
