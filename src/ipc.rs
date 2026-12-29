@@ -138,6 +138,15 @@ pub enum PageToRust {
     NewTabSearch {
         query: String,
     },
+    PermissionCommand {
+        action: String,
+        origin: Option<String>,
+        kind: Option<String>,
+    },
+    PasswordVaultCommand {
+        action: String,
+        payload: Option<String>,
+    },
 }
 
 /// State sync payload sent from Rust to the top chrome UI WebView.

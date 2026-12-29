@@ -3,6 +3,13 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SitePermission {
+    pub origin: String,
+    pub kind: String,
+    pub allow: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -35,6 +42,7 @@ pub struct Settings {
     pub skipped_update_version: Option<String>,
     pub ui_lang: String,
     pub theme: String,
+    pub site_permissions: Vec<SitePermission>,
 }
 
 impl Default for Settings {
@@ -73,6 +81,7 @@ impl Default for Settings {
             skipped_update_version: None,
             ui_lang: String::from("en"),
             theme: String::from("dark"),
+            site_permissions: Vec::new(),
         }
     }
 }

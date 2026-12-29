@@ -2,6 +2,11 @@
 
 All notable changes to **SiftTab** are documented here.
 
+## [0.5.8] - 2026-12-29
+### Added
+- **Password Generator & Encrypted Vault (`lite://passwords`):** CSPRNG (`crypto.getRandomValues` with rejection sampling) generator with custom length (`8`–`64`), lowercase/uppercase/digits/symbols toggles, ambiguous-char exclusion (`0O1lI`), entropy readout, and local `vault.enc.json` encrypted client-side with **Web Crypto `AES-256-GCM` + `PBKDF2-SHA256` (200,000 iterations)**. Zero extra Rust crates, zero RAM when closed.
+- **Site Permissions Manager (`lite://permissions`):** bilingual EN/AR view to inspect, revoke, or clear saved per-site permissions (`settings.site_permissions`) with origin-checked IPC.
+
 ## [0.5.7] - 2026-12-29
 ### Performance
 - **Faster startup (`src/app.rs`, `src/memory_monitor.rs`):** moved `cleanup_all_snapshots` to a background thread, deferred `history.json`/`bookmarks.json` reads until after `chrome_view` creation, added an `800ms` initial settle delay before the first `memory_monitor` process-tree walk, and logged `App initialized ... in X ms`.

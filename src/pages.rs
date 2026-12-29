@@ -288,7 +288,7 @@ button{{padding:8px 16px;border:none;border-radius:6px;background:#12a594;color:
 button.sec{{background:#3d4048;color:#f2f4f8;}}
 </style></head><body>
 <h2>{title}</h2>
-<div class='card'><b>{live_lbl}:</b> {open_tabs} {tabs_word} | Private WS: {last_pws:.1} MB | <a href='lite://workspaces' style='color:#12a594;text-decoration:none;'>{}</a> &middot; <a href='lite://stats' style='color:#12a594;text-decoration:none;'>{}</a> &middot; <a href='lite://reading-list' style='color:#12a594;text-decoration:none;'>{}</a> &middot; <a href='lite://extensions' style='color:#12a594;text-decoration:none;'>{}</a> &middot; <a href='lite://whats-new' style='color:#12a594;text-decoration:none;'>{}</a> &middot; <a href='lite://about' style='color:#12a594;text-decoration:none;'>{}</a></div>
+<div class='card'><b>{live_lbl}:</b> {open_tabs} {tabs_word} | Private WS: {last_pws:.1} MB | <a href='lite://workspaces' style='color:#12a594;text-decoration:none;'>{}</a> &middot; <a href='lite://stats' style='color:#12a594;text-decoration:none;'>{}</a> &middot; <a href='lite://reading-list' style='color:#12a594;text-decoration:none;'>{}</a> &middot; <a href='lite://passwords' style='color:#12a594;text-decoration:none;'>{}</a> &middot; <a href='lite://permissions' style='color:#12a594;text-decoration:none;'>{}</a> &middot; <a href='lite://extensions' style='color:#12a594;text-decoration:none;'>{}</a> &middot; <a href='lite://whats-new' style='color:#12a594;text-decoration:none;'>{}</a> &middot; <a href='lite://about' style='color:#12a594;text-decoration:none;'>{}</a></div>
 <div class='card'>
   <h3>{mem_hdr}</h3>
   <label>{} <input id='budget' type='number' value='{}'></label>
@@ -378,6 +378,8 @@ function reset() {{
         tr(ar, "Workspaces", "مساحات العمل"),
         tr(ar, "Stats", "الإحصائيات"),
         tr(ar, "Reading List", "قائمة القراءة"),
+        tr(ar, "Passwords", "كلمات المرور"),
+        tr(ar, "Permissions", "الأذونات"),
         tr(ar, "Extensions", "الإضافات"),
         tr(ar, "What's New", "ما الجديد"),
         tr(ar, "About & Licenses", "حول والتراخيص"),
@@ -642,6 +644,245 @@ pub fn render_about_html(ar: bool) -> String {
     )
 }
 
+pub fn render_permissions_html(perms: &[crate::settings::SitePermission], ar: bool) -> String {
+    let lang_dir = dir_attr(ar);
+    let title = tr(ar, "Site Permissions", "أذونات المواقع");
+    let revoke_lbl = tr(ar, "Revoke", "إلغاء");
+    let allow_lbl = tr(ar, "Allowed", "مسموح");
+    let deny_lbl = tr(ar, "Blocked", "محظور");
+    let clear_lbl = tr(ar, "Clear All", "مسح الكل");
+    let mut rows = String::new();
+    for p in perms {
+        let o_esc = escape_html(&p.origin);
+        let k_esc = escape_html(&p.kind);
+        let st_lbl = if p.allow { allow_lbl } else { deny_lbl };
+        let st_col = if p.allow { "#12a594" } else { "#e5484d" };
+        rows.push_str(&format!(
+            "<div class='row'><div><b style='direction:ltr;display:inline-block;'>{o_esc}</b> \
+            <span style='color:#9aa0ab;font-size:12px;'>({k_esc})</span> — \
+            <span style='color:{st_col};font-weight:600;font-size:12px;'>{st_lbl}</span></div>\
+            <button class='sec' data-origin=\"{o_esc}\" data-kind=\"{k_esc}\" onclick=\"revoke(this.dataset.origin,this.dataset.kind)\">{revoke_lbl}</button></div>"
+        ));
+    }
+    if rows.is_empty() {
+        rows = tr(
+            ar,
+            "<p style='color:#9aa0ab;'>No saved site permissions yet.</p>",
+            "<p style='color:#9aa0ab;'>لا توجد أذونات مواقع محفوظة بعد.</p>",
+        )
+        .to_string();
+    }
+    format!(
+        "<!DOCTYPE html><html {lang_dir}><head><meta charset='utf-8'><title>{title} — SiftTab</title>\
+        <style>body{{font-family:system-ui,'Segoe UI',sans-serif;padding:24px;background:#14161a;color:#f2f4f8;max-width:740px;margin:auto;}}\
+        .card{{background:#1e2024;border:1px solid #30343c;padding:16px;border-radius:10px;margin-bottom:14px;}}\
+        .row{{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid #2a2e36;gap:12px;}}\
+        button{{padding:6px 12px;border:none;border-radius:6px;background:#12a594;color:#0b1413;font-weight:600;cursor:pointer;}}\
+        button.sec{{background:#30343c;color:#f2f4f8;}} a{{color:#12a594;text-decoration:none;}}</style></head><body>\
+        <h2>{title}</h2>\
+        <div class='card'>{rows}</div>\
+        <button class='sec' onclick=\"clearAll()\">{clear_lbl}</button>\
+        <p style='margin-top:16px;'><a href='lite://settings'>&larr; {}</a></p>\
+        <script>\
+        function revoke(o,k){{window.ipc.postMessage(JSON.stringify({{type:'permission_command',action:'revoke',origin:o,kind:k}}));setTimeout(()=>location.reload(),200);}}\
+        function clearAll(){{window.ipc.postMessage(JSON.stringify({{type:'permission_command',action:'clear_all',origin:null,kind:null}}));setTimeout(()=>location.reload(),200);}}\
+        </script></body></html>",
+        tr(ar, "Back to Settings", "العودة إلى الإعدادات")
+    )
+}
+
+pub fn render_passwords_html(vault_json: &str, ar: bool) -> String {
+    let lang_dir = dir_attr(ar);
+    let safe_vault_js = serde_json::to_string(vault_json)
+        .unwrap_or_else(|_| "\"\"".into())
+        .replace("</", "<\\/");
+    let title = tr(ar, "Password Generator & Vault", "مولّد وخزنة كلمات المرور");
+    let gen_hdr = tr(ar, "Password Generator (CSPRNG)", "مولّد كلمات المرور الآمن");
+    let len_lbl = tr(ar, "Length", "الطول");
+    let lc_lbl = tr(ar, "Lowercase (a-z)", "أحرف صغيرة (a-z)");
+    let uc_lbl = tr(ar, "Uppercase (A-Z)", "أحرف كبيرة (A-Z)");
+    let num_lbl = tr(ar, "Digits (0-9)", "أرقام (0-9)");
+    let sym_lbl = tr(ar, "Symbols (!@#$...)", "رموز (!@#$...)");
+    let amb_lbl = tr(ar, "Exclude ambiguous (0O1lI)", "استبعاد المتشابهة (0O1lI)");
+    let gen_btn = tr(ar, "Generate", "توليد");
+    let copy_btn = tr(ar, "Copy", "نسخ");
+    let vault_hdr = tr(
+        ar,
+        "Encrypted Local Vault (AES-256-GCM + PBKDF2-SHA256)",
+        "خزنة محلية مشفّرة (AES-256-GCM + PBKDF2-SHA256)",
+    );
+    let vault_note = tr(
+        ar,
+        "Encrypted in Web Crypto before saving. Your master passphrase never leaves memory.",
+        "تُشفَّر داخل المتصفح قبل الحفظ. كلمة المرور الرئيسية لا تغادر الذاكرة أبداً.",
+    );
+    let unlock_btn = tr(ar, "Unlock / Create Vault", "فتح / إنشاء الخزنة");
+    let save_btn = tr(ar, "Save Entry", "حفظ الإدخال");
+    format!(
+        r#"<!DOCTYPE html><html {lang_dir}><head><meta charset='utf-8'><title>{title} — SiftTab</title>
+<style>
+body{{font-family:system-ui,'Segoe UI',sans-serif;padding:24px;background:#14161a;color:#f2f4f8;max-width:760px;margin:auto;color-scheme:dark;}}
+.card{{background:#1e2024;border:1px solid #30343c;padding:16px 18px;border-radius:10px;margin-bottom:14px;}}
+.row{{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0;}}
+.opts{{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;margin:10px 0;font-size:13px;}}
+input[type=text],input[type=password]{{background:#111317;color:#f2f4f8;border:1px solid #3d4048;border-radius:6px;padding:8px 10px;font-size:14px;flex:1;min-width:140px;}}
+#gen-out{{font-family:ui-monospace,Consolas,monospace;font-size:15px;letter-spacing:0.4px;direction:ltr;}}
+button{{padding:8px 14px;border:none;border-radius:6px;background:#12a594;color:#061614;font-weight:600;cursor:pointer;}}
+button.sec{{background:#30343c;color:#f2f4f8;}}
+.entry{{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid #2a2e36;font-size:13px;}}
+a{{color:#12a594;text-decoration:none;}} small{{color:#9aa0ab;}}
+</style></head><body>
+<h2>{title}</h2>
+<div class='card'>
+  <h3 style='margin:0 0 10px;'>{gen_hdr}</h3>
+  <div class='row'>
+    <input id='gen-out' type='text' readonly placeholder='...' />
+    <button onclick='genPwd()'>{gen_btn}</button>
+    <button class='sec' onclick='copyText(document.getElementById("gen-out").value)'>{copy_btn}</button>
+  </div>
+  <div class='row'>
+    <label for='len'>{len_lbl}: <b id='len-val'>20</b></label>
+    <input id='len' type='range' min='8' max='64' value='20' style='flex:1;' oninput='document.getElementById("len-val").textContent=this.value;genPwd();' />
+    <small id='entropy'></small>
+  </div>
+  <div class='opts'>
+    <label><input id='o-lc' type='checkbox' checked onchange='genPwd()'> {lc_lbl}</label>
+    <label><input id='o-uc' type='checkbox' checked onchange='genPwd()'> {uc_lbl}</label>
+    <label><input id='o-num' type='checkbox' checked onchange='genPwd()'> {num_lbl}</label>
+    <label><input id='o-sym' type='checkbox' checked onchange='genPwd()'> {sym_lbl}</label>
+    <label><input id='o-amb' type='checkbox' onchange='genPwd()'> {amb_lbl}</label>
+  </div>
+</div>
+<div class='card'>
+  <h3 style='margin:0 0 6px;'>{vault_hdr}</h3>
+  <small>{vault_note}</small>
+  <div class='row' style='margin-top:10px;'>
+    <input id='master' type='password' placeholder='Master passphrase' />
+    <button onclick='unlockVault()'>{unlock_btn}</button>
+  </div>
+  <div id='vault-msg' style='font-size:12px;color:#9aa0ab;margin:4px 0;'></div>
+  <div id='vault-body' hidden>
+    <div class='row'>
+      <input id='e-site' type='text' placeholder='Site (e.g. github.com)' />
+      <input id='e-user' type='text' placeholder='Username / email' />
+      <input id='e-pass' type='password' placeholder='Password (leave empty to use generated)' />
+      <button onclick='addEntry()'>{save_btn}</button>
+    </div>
+    <div id='entries'></div>
+  </div>
+</div>
+<p><a href='lite://settings'>&larr; {}</a></p>
+<script>
+const INITIAL_BLOB = {safe_vault_js};
+let vaultKey = null, vaultSalt = null, vaultItems = [];
+
+function randIndex(max) {{
+  const buf = new Uint32Array(1);
+  const limit = Math.floor(0x100000000 / max) * max;
+  do {{ crypto.getRandomValues(buf); }} while (buf[0] >= limit);
+  return buf[0] % max;
+}}
+function genPwd() {{
+  const len = +document.getElementById('len').value || 20;
+  let sets = [];
+  if (document.getElementById('o-lc').checked) sets.push('abcdefghijklmnopqrstuvwxyz');
+  if (document.getElementById('o-uc').checked) sets.push('ABCDEFGHIJKLMNOPQRSTUVWXYZ');
+  if (document.getElementById('o-num').checked) sets.push('0123456789');
+  if (document.getElementById('o-sym').checked) sets.push('!@#$%^&*()-_=+[]{{}};:,.?');
+  if (!sets.length) sets = ['abcdefghijklmnopqrstuvwxyz'];
+  const dropAmb = document.getElementById('o-amb').checked;
+  const clean = s => dropAmb ? s.replace(/[0O1lI]/g, '') : s;
+  sets = sets.map(clean).filter(s => s.length > 0);
+  const pool = sets.join('');
+  if (!pool.length) return;
+  const chars = [];
+  for (const s of sets) if (chars.length < len) chars.push(s[randIndex(s.length)]);
+  while (chars.length < len) chars.push(pool[randIndex(pool.length)]);
+  for (let i = chars.length - 1; i > 0; i--) {{
+    const j = randIndex(i + 1);
+    const t = chars[i]; chars[i] = chars[j]; chars[j] = t;
+  }}
+  document.getElementById('gen-out').value = chars.join('');
+  const bits = Math.round(len * Math.log2(pool.length));
+  document.getElementById('entropy').textContent = bits + ' bits';
+}}
+function copyText(txt) {{
+  if (txt && navigator.clipboard) navigator.clipboard.writeText(txt).catch(()=>{{}});
+}}
+function b64(bytes) {{ return btoa(String.fromCharCode(...new Uint8Array(bytes))); }}
+function unb64(str) {{ return Uint8Array.from(atob(str), c => c.charCodeAt(0)); }}
+async function deriveKey(pass, salt) {{
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({{name:'PBKDF2',salt,iterations:200000,hash:'SHA-256'}}, base, {{name:'AES-GCM',length:256}}, false, ['encrypt','decrypt']);
+}}
+async function unlockVault() {{
+  const pass = document.getElementById('master').value;
+  const msg = document.getElementById('vault-msg');
+  if (!pass || pass.length < 6) {{ msg.textContent = 'Use a master passphrase of at least 6 characters.'; return; }}
+  try {{
+    if (INITIAL_BLOB && INITIAL_BLOB.trim()) {{
+      const blob = JSON.parse(INITIAL_BLOB);
+      vaultSalt = unb64(blob.salt);
+      vaultKey = await deriveKey(pass, vaultSalt);
+      const plain = await crypto.subtle.decrypt({{name:'AES-GCM',iv:unb64(blob.iv)}}, vaultKey, unb64(blob.ct));
+      vaultItems = JSON.parse(new TextDecoder().decode(plain));
+    }} else {{
+      vaultSalt = crypto.getRandomValues(new Uint8Array(16));
+      vaultKey = await deriveKey(pass, vaultSalt);
+      vaultItems = [];
+      await persistVault();
+    }}
+    document.getElementById('vault-body').hidden = false;
+    msg.textContent = 'Unlocked (' + vaultItems.length + ' entries)';
+    renderEntries();
+  }} catch (e) {{
+    msg.textContent = 'Wrong passphrase or unreadable vault.';
+  }}
+}}
+async function persistVault() {{
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const data = new TextEncoder().encode(JSON.stringify(vaultItems));
+  const ct = await crypto.subtle.encrypt({{name:'AES-GCM',iv}}, vaultKey, data);
+  const blob = JSON.stringify({{v:1,salt:b64(vaultSalt),iv:b64(iv),ct:b64(ct)}});
+  window.ipc.postMessage(JSON.stringify({{type:'password_vault_command',action:'save',payload:blob}}));
+}}
+async function addEntry() {{
+  const site = document.getElementById('e-site').value.trim();
+  const user = document.getElementById('e-user').value.trim();
+  const pass = document.getElementById('e-pass').value || document.getElementById('gen-out').value;
+  if (!site || !pass) return;
+  vaultItems.push({{site,user,pass}});
+  await persistVault();
+  document.getElementById('e-site').value = '';
+  document.getElementById('e-user').value = '';
+  document.getElementById('e-pass').value = '';
+  renderEntries();
+}}
+function renderEntries() {{
+  const el = document.getElementById('entries');
+  el.innerHTML = '';
+  vaultItems.forEach((it, idx) => {{
+    const row = document.createElement('div'); row.className = 'entry';
+    const info = document.createElement('div');
+    const b = document.createElement('b'); b.textContent = it.site;
+    const sm = document.createElement('small'); sm.textContent = it.user ? ' · ' + it.user : '';
+    info.appendChild(b); info.appendChild(sm);
+    const acts = document.createElement('div'); acts.style.display = 'flex'; acts.style.gap = '6px';
+    const cp = document.createElement('button'); cp.className = 'sec'; cp.textContent = 'Copy';
+    cp.addEventListener('click', () => copyText(it.pass));
+    const del = document.createElement('button'); del.className = 'sec'; del.textContent = 'Delete';
+    del.addEventListener('click', async () => {{ vaultItems.splice(idx, 1); await persistVault(); renderEntries(); }});
+    acts.appendChild(cp); acts.appendChild(del);
+    row.appendChild(info); row.appendChild(acts);
+    el.appendChild(row);
+  }});
+}}
+genPwd();
+</script></body></html>"#,
+        tr(ar, "Back to Settings", "العودة إلى الإعدادات")
+    )
+}
+
 pub fn render_whats_new_html(ar: bool) -> String {
     let lang_dir = dir_attr(ar);
     let title = tr(ar, "What's New in SiftTab", "ما الجديد في SiftTab");
@@ -734,6 +975,27 @@ mod security_tests {
         }];
         let bm_html = render_bookmarks_html(&bms, false);
         assert!(!bm_html.contains("<script>alert(1)</script>"));
+
+        let perms = vec![crate::settings::SitePermission {
+            origin: xss.to_string(),
+            kind: "camera".to_string(),
+            allow: false,
+        }];
+        let perm_html_en = render_permissions_html(&perms, false);
+        assert!(!perm_html_en.contains("<script>alert(1)</script>"));
+        assert!(perm_html_en.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+        assert!(perm_html_en.contains("Blocked"));
+        let perm_html_ar = render_permissions_html(&perms, true);
+        assert!(perm_html_ar.contains("dir='rtl'"));
+        assert!(perm_html_ar.contains("محظور"));
+
+        let pwd_html_en = render_passwords_html(xss, false);
+        assert!(!pwd_html_en.contains("</script><img"));
+        assert!(pwd_html_en.contains("<\\/script>"));
+        assert!(pwd_html_en.contains("Password Generator"));
+        let pwd_html_ar = render_passwords_html("", true);
+        assert!(pwd_html_ar.contains("dir='rtl'"));
+        assert!(pwd_html_ar.contains("مولّد كلمات المرور"));
     }
 
     #[test]

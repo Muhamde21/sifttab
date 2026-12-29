@@ -156,6 +156,7 @@ pub struct App {
     pub zen_mode: bool,
     pub dl_popup_view: Option<WebView>,
     pub dl_popup_height: u32,
+    pub pending_permissions: std::collections::HashMap<u64, (String, String)>,
 }
 
 impl App {
@@ -344,6 +345,7 @@ impl App {
             zen_mode: false,
             dl_popup_view: None,
             dl_popup_height: 220,
+            pending_permissions: std::collections::HashMap::new(),
         };
 
         if !app.restore_session() {
@@ -632,6 +634,13 @@ impl App {
                             ar,
                         )
                         .into_bytes()
+                    } else if uri.contains("permissions") {
+                        pages::render_permissions_html(&c.settings.site_permissions, ar)
+                            .into_bytes()
+                    } else if uri.contains("passwords") {
+                        let vault_path = resolve_data_root().join("vault.enc.json");
+                        let blob = std::fs::read_to_string(vault_path).unwrap_or_default();
+                        pages::render_passwords_html(&blob, ar).into_bytes()
                     } else if uri.contains("whats-new") {
                         pages::render_whats_new_html(ar).into_bytes()
                     } else if uri.contains("reader") {
@@ -738,6 +747,30 @@ impl App {
             }
             UiToRust::PermissionDecision { id, allow } => {
                 webview2_ext::complete_permission_deferral(id, allow);
+                if let Some((origin, kind)) = self.pending_permissions.remove(&id) {
+                    if !origin.is_empty() && !kind.is_empty() {
+                        if let Some(existing) = self
+                            .settings
+                            .site_permissions
+                            .iter_mut()
+                            .find(|p| p.origin.eq_ignore_ascii_case(&origin) && p.kind == kind)
+                        {
+                            existing.allow = allow;
+                        } else if self.settings.site_permissions.len() < 500 {
+                            self.settings.site_permissions.push(
+                                crate::settings::SitePermission {
+                                    origin,
+                                    kind,
+                                    allow,
+                                },
+                            );
+                        }
+                        self.settings.save(&self.settings_path);
+                        if let Ok(mut c) = self.lite_cache.write() {
+                            c.settings = self.settings.clone();
+                        }
+                    }
+                }
             }
             UiToRust::PanicTrim => {
                 self.panic_trim_background_tabs();
@@ -1786,6 +1819,59 @@ impl App {
                 } else {
                     log::warn!(
                         "Blocked unauthorized new_tab_search IPC from tab {tab_id} ({sender_uri})"
+                    );
+                }
+            }
+            PageToRust::PermissionCommand {
+                action,
+                origin,
+                kind,
+            } => {
+                let is_perm_origin = crate::ipc::is_lite_page_origin(sender_uri, "permissions")
+                    && self.tab_manager.active_id == Some(tab_id);
+                if is_perm_origin {
+                    match action.as_str() {
+                        "revoke" => {
+                            if let (Some(o), Some(k)) = (origin, kind) {
+                                self.settings
+                                    .site_permissions
+                                    .retain(|p| !(p.origin == o && p.kind == k));
+                                self.settings.save(&self.settings_path);
+                                self.sync_ui();
+                            }
+                        }
+                        "clear_all" => {
+                            self.settings.site_permissions.clear();
+                            self.settings.save(&self.settings_path);
+                            self.sync_ui();
+                        }
+                        _ => {}
+                    }
+                } else {
+                    log::warn!(
+                        "Blocked unauthorized permission_command IPC from tab {tab_id} ({sender_uri})"
+                    );
+                }
+            }
+            PageToRust::PasswordVaultCommand { action, payload } => {
+                let is_pw_origin = crate::ipc::is_lite_page_origin(sender_uri, "passwords")
+                    && self.tab_manager.active_id == Some(tab_id);
+                if is_pw_origin && action == "save" {
+                    if let Some(blob) = payload {
+                        if blob.len() <= 2 * 1024 * 1024
+                            && serde_json::from_str::<serde_json::Value>(&blob).is_ok()
+                        {
+                            let vault_path = resolve_data_root().join("vault.enc.json");
+                            if let Err(err) =
+                                crate::session::write_bytes_atomic(&vault_path, blob.as_bytes())
+                            {
+                                log::warn!("Failed to save encrypted vault: {err}");
+                            }
+                        }
+                    }
+                } else {
+                    log::warn!(
+                        "Blocked unauthorized password_vault_command IPC from tab {tab_id} ({sender_uri})"
                     );
                 }
             }
@@ -2880,6 +2966,17 @@ impl App {
         origin: String,
         kind: String,
     ) {
+        if let Some(saved) = self
+            .settings
+            .site_permissions
+            .iter()
+            .find(|p| p.origin.eq_ignore_ascii_case(&origin) && p.kind == kind)
+        {
+            webview2_ext::complete_permission_deferral(id, saved.allow);
+            return;
+        }
+        self.pending_permissions
+            .insert(id, (origin.clone(), kind.clone()));
         let msg = RustToUi::PermissionPrompt {
             id,
             tab_id,
