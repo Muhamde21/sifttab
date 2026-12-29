@@ -143,6 +143,7 @@ pub struct App {
     pub policy_cooldown: u8,
     pub last_private_ws_mb: f64,
     pub prewake_tab: Option<(u32, Instant)>,
+    pub last_adblock_sync: Instant,
     pub started_at: Instant,
     pub demo_suspend_after_secs: Option<u64>,
     pub demo_suspend_triggered: bool,
@@ -325,6 +326,7 @@ impl App {
             policy_cooldown: 0,
             last_private_ws_mb: 0.0,
             prewake_tab: None,
+            last_adblock_sync: Instant::now(),
             started_at: Instant::now(),
             demo_suspend_after_secs: None,
             demo_suspend_triggered: false,
@@ -2574,7 +2576,10 @@ impl App {
     pub fn handle_ad_blocked(&mut self, tab_id: u32) {
         if let Some(tab) = self.tab_manager.get_mut(tab_id) {
             tab.blocked_count = tab.blocked_count.saturating_add(1);
-            if self.tab_manager.active_id == Some(tab_id) {
+            if self.tab_manager.active_id == Some(tab_id)
+                && self.last_adblock_sync.elapsed() >= std::time::Duration::from_millis(150)
+            {
+                self.last_adblock_sync = Instant::now();
                 self.sync_ui();
             }
         }

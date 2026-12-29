@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -32,7 +33,7 @@ const FALLBACK_RULES: &str = "\
 pub struct Adblocker {
     pub adblock_dir: PathBuf,
     pub engine: Rc<RefCell<Engine>>,
-    pub whitelist: Rc<RefCell<Vec<String>>>,
+    pub whitelist: Rc<RefCell<HashSet<String>>>,
     pub enabled: Rc<RefCell<bool>>,
 }
 
@@ -76,10 +77,16 @@ impl Adblocker {
                 .ok();
         }
 
+        let whitelist_set: HashSet<String> = initial_whitelist
+            .into_iter()
+            .map(|w| w.trim().to_ascii_lowercase())
+            .filter(|w| !w.is_empty())
+            .collect();
+
         Self {
             adblock_dir,
             engine: Rc::new(RefCell::new(engine)),
-            whitelist: Rc::new(RefCell::new(initial_whitelist)),
+            whitelist: Rc::new(RefCell::new(whitelist_set)),
             enabled: Rc::new(RefCell::new(enabled)),
         }
     }
@@ -97,15 +104,20 @@ impl Adblocker {
         if !*self.enabled.borrow() {
             return false;
         }
-        let lower_url = url.to_ascii_lowercase();
-        if !lower_url.starts_with("http://") && !lower_url.starts_with("https://") {
+        let is_http = url
+            .get(..7)
+            .is_some_and(|p| p.eq_ignore_ascii_case("http://"))
+            || url
+                .get(..8)
+                .is_some_and(|p| p.eq_ignore_ascii_case("https://"));
+        if !is_http {
             return false;
         }
         {
             let whitelist = self.whitelist.borrow();
             if !whitelist.is_empty() {
                 if let Some(host) = extract_host_slice(source_url) {
-                    if whitelist.iter().any(|w| w.eq_ignore_ascii_case(host)) {
+                    if whitelist.contains(&host.to_ascii_lowercase()) {
                         return false;
                     }
                 }
@@ -119,7 +131,12 @@ impl Adblocker {
     }
 
     pub fn set_whitelist(&self, list: Vec<String>) {
-        *self.whitelist.borrow_mut() = list;
+        let set: HashSet<String> = list
+            .into_iter()
+            .map(|w| w.trim().to_ascii_lowercase())
+            .filter(|w| !w.is_empty())
+            .collect();
+        *self.whitelist.borrow_mut() = set;
     }
 }
 

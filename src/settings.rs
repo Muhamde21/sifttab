@@ -54,6 +54,7 @@ impl Default for Settings {
             experimental_flags: vec![
                 String::from("--autoplay-policy=document-user-activation-required"),
                 String::from("--enable-quic"),
+                String::from("--enable-features=BackForwardCache"),
             ],
             search_engine: String::from("duckduckgo"),
             performance_mode: false,

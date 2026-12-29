@@ -2,6 +2,14 @@
 
 All notable changes to **SiftTab** are documented here.
 
+## [0.5.6] - 2026-12-29
+### Performance
+- **Back/Forward Cache (`src/settings.rs`):** enabled `--enable-features=BackForwardCache` in default WebView2 flags for instant history navigation.
+- **Throttled adblock UI sync (`src/app.rs`):** rate-limited `handle_ad_blocked` `sync_ui()` calls to at most once every `150ms` to avoid rebuilding the chrome DOM on every blocked tracker.
+- **O(1) adblock whitelist & zero-alloc scheme check (`src/adblock.rs`):** switched whitelist storage to `HashSet<String>` and removed per-request `to_ascii_lowercase()` URL allocation in `should_block`.
+- **Adaptive memory-monitor polling (`src/memory_monitor.rs`):** slowed polling from `2s` to `8s` when `<= 1` tab is open and no downloads are active to reduce idle CPU and battery drain.
+- **Real-world benchmark script (`scripts/benchmark_perf.ps1`):** added reproducible cold-start, idle CPU delta, and Working Set logger (`perf_results.csv`).
+
 ## [0.5.5] - 2026-12-29
 ### Added
 - **Start page IPC search (`ui/newtab.html`, `src/ipc.rs`, `src/app.rs`):** routed search submissions through origin-checked `PageToRust::NewTabSearch` so the configured search engine, bangs (`!gh`, `!yt`, `!w`, `!rs`, `!ddg`), `localhost`, `lite://`, and `HTTPS-Only` work from the start page.

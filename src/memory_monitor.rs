@@ -145,7 +145,8 @@ pub fn start_monitor(
                 if proxy.send_event(UserEvent::MemorySnapshot(report)).is_err() {
                     break;
                 }
-                std::thread::sleep(Duration::from_secs(2));
+                let sleep_secs = if tabs <= 1 && dl_active == 0 { 8 } else { 2 };
+                std::thread::sleep(Duration::from_secs(sleep_secs));
             }
         })
         .ok();
