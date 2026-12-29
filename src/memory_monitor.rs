@@ -1,6 +1,6 @@
 #[cfg(windows)]
 mod platform_win {
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::mem::{size_of, zeroed};
@@ -90,16 +90,159 @@ enum ChildRole {
     Utility,
 }
 
+#[derive(Clone, Copy)]
 struct ProcNode {
     pid: u32,
     parent_pid: u32,
-    exe_name: String,
+    is_webview: bool,
+}
+
+#[derive(Default)]
+struct SampleScratch {
+    nodes: Vec<ProcNode>,
+    visited: HashSet<u32>,
+    stack: Vec<u32>,
+    cmd_buf: Vec<u64>,
 }
 
 struct ProcMemSample {
     private_ws_mb: f64,
     private_bytes_mb: f64,
     working_set_mb: f64,
+}
+
+/// Pre-encoded UTF-16 lowercase `"msedgewebview2.exe"` for zero-alloc matching.
+const WEBVIEW_EXE_UTF16: [u16; 18] = [
+    b'm' as u16,
+    b's' as u16,
+    b'e' as u16,
+    b'd' as u16,
+    b'g' as u16,
+    b'e' as u16,
+    b'w' as u16,
+    b'e' as u16,
+    b'b' as u16,
+    b'v' as u16,
+    b'i' as u16,
+    b'e' as u16,
+    b'w' as u16,
+    b'2' as u16,
+    b'.' as u16,
+    b'e' as u16,
+    b'x' as u16,
+    b'e' as u16,
+];
+
+const CMD_TYPE_FLAG_UTF16: [u16; 7] = [
+    b'-' as u16,
+    b'-' as u16,
+    b't' as u16,
+    b'y' as u16,
+    b'p' as u16,
+    b'e' as u16,
+    b'=' as u16,
+];
+
+const ROLE_RENDERER_UTF16: [u16; 8] = [
+    b'r' as u16,
+    b'e' as u16,
+    b'n' as u16,
+    b'd' as u16,
+    b'e' as u16,
+    b'r' as u16,
+    b'e' as u16,
+    b'r' as u16,
+];
+
+const ROLE_GPU_UTF16: [u16; 11] = [
+    b'g' as u16,
+    b'p' as u16,
+    b'u' as u16,
+    b'-' as u16,
+    b'p' as u16,
+    b'r' as u16,
+    b'o' as u16,
+    b'c' as u16,
+    b'e' as u16,
+    b's' as u16,
+    b's' as u16,
+];
+
+const ROLE_UTILITY_UTF16: [u16; 7] = [
+    b'u' as u16,
+    b't' as u16,
+    b'i' as u16,
+    b'l' as u16,
+    b'i' as u16,
+    b't' as u16,
+    b'y' as u16,
+];
+
+const ROLE_CRASHPAD_UTF16: [u16; 8] = [
+    b'c' as u16,
+    b'r' as u16,
+    b'a' as u16,
+    b's' as u16,
+    b'h' as u16,
+    b'p' as u16,
+    b'a' as u16,
+    b'd' as u16,
+];
+
+#[inline]
+fn utf16_eq_ascii_ignore_case(slice: &[u16], lower_ascii: &[u16]) -> bool {
+    if slice.len() != lower_ascii.len() {
+        return false;
+    }
+    slice
+        .iter()
+        .zip(lower_ascii.iter())
+        .all(|(&a, &b)| {
+            let la = if a >= b'A' as u16 && a <= b'Z' as u16 {
+                a + 32
+            } else {
+                a
+            };
+            la == b
+        })
+}
+
+#[inline]
+fn utf16_starts_with(slice: &[u16], prefix: &[u16]) -> bool {
+    slice.len() >= prefix.len() && slice[..prefix.len()] == *prefix
+}
+
+#[inline]
+fn classify_from_cmdline_utf16(slice: &[u16]) -> ChildRole {
+    let flag_len = CMD_TYPE_FLAG_UTF16.len();
+    if slice.len() < flag_len {
+        return ChildRole::Browser;
+    }
+    let mut i = 0;
+    let limit = slice.len() - flag_len;
+    while i <= limit {
+        if slice[i..i + flag_len] == CMD_TYPE_FLAG_UTF16 {
+            let rest = &slice[i + flag_len..];
+            // Skip leading ASCII whitespace if any
+            let start = rest
+                .iter()
+                .position(|&c| c != b' ' as u16 && c != b'\t' as u16)
+                .unwrap_or(rest.len());
+            let role = &rest[start..];
+            if utf16_starts_with(role, &ROLE_RENDERER_UTF16) {
+                return ChildRole::Renderer;
+            } else if utf16_starts_with(role, &ROLE_GPU_UTF16) {
+                return ChildRole::Gpu;
+            } else if utf16_starts_with(role, &ROLE_UTILITY_UTF16)
+                || utf16_starts_with(role, &ROLE_CRASHPAD_UTF16)
+            {
+                return ChildRole::Utility;
+            }
+            return ChildRole::Browser;
+        }
+        i += 1;
+    }
+    ChildRole::Browser
 }
 
 /// Spawns a background thread that samples memory every 2 seconds and logs to CSV.
@@ -132,8 +275,9 @@ pub fn start_monitor(
             // Let the first window paint finish before walking the process tree and writing CSV.
             std::thread::sleep(Duration::from_millis(800));
             let root_pid = std::process::id();
+            let mut scratch = SampleScratch::default();
             loop {
-                let mut report = sample_process_tree(root_pid);
+                let mut report = sample_process_tree_with_scratch(root_pid, &mut scratch);
                 let dl_active = dl_active_count.load(Ordering::Relaxed);
                 report.downloader_active = dl_active;
                 report.downloader_pws_mb = if dl_active > 0 {
@@ -155,19 +299,18 @@ pub fn start_monitor(
 }
 
 pub fn sample_process_tree(root_pid: u32) -> MemoryReport {
-    let nodes = snapshot_processes();
-    let mut children_by_parent: HashMap<u32, Vec<&ProcNode>> = HashMap::new();
-    for node in &nodes {
-        children_by_parent
-            .entry(node.parent_pid)
-            .or_default()
-            .push(node);
-    }
+    let mut scratch = SampleScratch::default();
+    sample_process_tree_with_scratch(root_pid, &mut scratch)
+}
 
-    let mut visited: HashSet<u32> = HashSet::new();
-    let mut queue: VecDeque<u32> = VecDeque::new();
-    visited.insert(root_pid);
-    queue.push_back(root_pid);
+fn sample_process_tree_with_scratch(root_pid: u32, scratch: &mut SampleScratch) -> MemoryReport {
+    snapshot_processes_into(&mut scratch.nodes);
+    scratch.nodes.sort_unstable_by_key(|n| n.parent_pid);
+
+    scratch.visited.clear();
+    scratch.stack.clear();
+    scratch.visited.insert(root_pid);
+    scratch.stack.push(root_pid);
 
     let mut report = MemoryReport {
         main_private_ws_mb: 0.0,
@@ -187,7 +330,7 @@ pub fn sample_process_tree(root_pid: u32) -> MemoryReport {
         downloader_pws_mb: 0.0,
     };
 
-    if let Some(m) = query_process_memory(root_pid) {
+    if let Some((m, _)) = query_process_memory_and_role(root_pid, false, &mut scratch.cmd_buf) {
         report.main_private_ws_mb = m.private_ws_mb;
         report.main_private_mb = m.private_bytes_mb;
         report.main_ws_mb = m.working_set_mb;
@@ -197,30 +340,34 @@ pub fn sample_process_tree(root_pid: u32) -> MemoryReport {
         report.process_count += 1;
     }
 
-    while let Some(pid) = queue.pop_front() {
-        if let Some(children) = children_by_parent.get(&pid) {
-            for child in children {
-                if !visited.insert(child.pid) {
-                    continue;
-                }
-                queue.push_back(child.pid);
+    while let Some(pid) = scratch.stack.pop() {
+        let start = scratch.nodes.partition_point(|n| n.parent_pid < pid);
+        let mut idx = start;
+        while idx < scratch.nodes.len() && scratch.nodes[idx].parent_pid == pid {
+            let child = scratch.nodes[idx];
+            idx += 1;
+            if !scratch.visited.insert(child.pid) {
+                continue;
+            }
+            scratch.stack.push(child.pid);
 
-                if child.exe_name.eq_ignore_ascii_case("msedgewebview2.exe") {
-                    if let Some(m) = query_process_memory(child.pid) {
-                        report.total_private_ws_mb += m.private_ws_mb;
-                        report.total_private_mb += m.private_bytes_mb;
-                        report.total_ws_mb += m.working_set_mb;
-                        report.process_count += 1;
+            if child.is_webview {
+                if let Some((m, role)) =
+                    query_process_memory_and_role(child.pid, true, &mut scratch.cmd_buf)
+                {
+                    report.total_private_ws_mb += m.private_ws_mb;
+                    report.total_private_mb += m.private_bytes_mb;
+                    report.total_ws_mb += m.working_set_mb;
+                    report.process_count += 1;
 
-                        match classify_webview_process(child.pid) {
-                            ChildRole::Browser => report.browser_private_ws_mb += m.private_ws_mb,
-                            ChildRole::Gpu => report.gpu_private_ws_mb += m.private_ws_mb,
-                            ChildRole::Renderer => {
-                                report.renderers_private_ws_mb += m.private_ws_mb;
-                                report.renderer_count += 1;
-                            }
-                            ChildRole::Utility => report.utility_private_ws_mb += m.private_ws_mb,
+                    match role {
+                        ChildRole::Browser => report.browser_private_ws_mb += m.private_ws_mb,
+                        ChildRole::Gpu => report.gpu_private_ws_mb += m.private_ws_mb,
+                        ChildRole::Renderer => {
+                            report.renderers_private_ws_mb += m.private_ws_mb;
+                            report.renderer_count += 1;
                         }
+                        ChildRole::Utility => report.utility_private_ws_mb += m.private_ws_mb,
                     }
                 }
             }
@@ -247,11 +394,14 @@ fn round1(v: f64) -> f64 {
     (v * 10.0).round() / 10.0
 }
 
-fn snapshot_processes() -> Vec<ProcNode> {
-    let mut result = Vec::new();
+fn snapshot_processes_into(result: &mut Vec<ProcNode>) {
+    result.clear();
+    if result.capacity() < 256 {
+        result.reserve(256 - result.capacity());
+    }
     unsafe {
         let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
-            return result;
+            return;
         };
         let mut entry: PROCESSENTRY32W = zeroed();
         entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
@@ -263,11 +413,12 @@ fn snapshot_processes() -> Vec<ProcNode> {
                     .iter()
                     .position(|&c| c == 0)
                     .unwrap_or(entry.szExeFile.len());
-                let exe_name = String::from_utf16_lossy(&entry.szExeFile[..len]);
+                let is_webview =
+                    utf16_eq_ascii_ignore_case(&entry.szExeFile[..len], &WEBVIEW_EXE_UTF16);
                 result.push(ProcNode {
                     pid: entry.th32ProcessID,
                     parent_pid: entry.th32ParentProcessID,
-                    exe_name,
+                    is_webview,
                 });
                 if Process32NextW(snap, &mut entry).is_err() {
                     break;
@@ -276,10 +427,13 @@ fn snapshot_processes() -> Vec<ProcNode> {
         }
         let _ = CloseHandle(snap);
     }
-    result
 }
 
-fn query_process_memory(pid: u32) -> Option<ProcMemSample> {
+fn query_process_memory_and_role(
+    pid: u32,
+    need_role: bool,
+    cmd_buf: &mut Vec<u64>,
+) -> Option<(ProcMemSample, ChildRole)> {
     unsafe {
         let handle = OpenProcess(
             PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ,
@@ -288,6 +442,12 @@ fn query_process_memory(pid: u32) -> Option<ProcMemSample> {
         )
         .or_else(|_| OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid))
         .ok()?;
+
+        let role = if need_role {
+            classify_webview_with_handle(handle, pid, cmd_buf)
+        } else {
+            ChildRole::Browser
+        };
 
         let mb = 1024.0 * 1024.0;
 
@@ -301,11 +461,14 @@ fn query_process_memory(pid: u32) -> Option<ProcMemSample> {
         .is_ok()
         {
             let _ = CloseHandle(handle);
-            return Some(ProcMemSample {
-                private_ws_mb: ex2.private_working_set_size as f64 / mb,
-                private_bytes_mb: ex2.private_usage as f64 / mb,
-                working_set_mb: ex2.working_set_size as f64 / mb,
-            });
+            return Some((
+                ProcMemSample {
+                    private_ws_mb: ex2.private_working_set_size as f64 / mb,
+                    private_bytes_mb: ex2.private_usage as f64 / mb,
+                    working_set_mb: ex2.working_set_size as f64 / mb,
+                },
+                role,
+            ));
         }
 
         // Fallback for older Windows builds: EX + NtQueryInformationProcess(ProcessVmCountersEx2)
@@ -336,74 +499,73 @@ fn query_process_memory(pid: u32) -> Option<ProcMemSample> {
         let _ = CloseHandle(handle);
 
         if ok {
-            Some(ProcMemSample {
-                private_ws_mb: pws_bytes as f64 / mb,
-                private_bytes_mb: pmc.PrivateUsage as f64 / mb,
-                working_set_mb: pmc.WorkingSetSize as f64 / mb,
-            })
+            Some((
+                ProcMemSample {
+                    private_ws_mb: pws_bytes as f64 / mb,
+                    private_bytes_mb: pmc.PrivateUsage as f64 / mb,
+                    working_set_mb: pmc.WorkingSetSize as f64 / mb,
+                },
+                role,
+            ))
         } else {
             None
         }
     }
 }
 
-fn classify_webview_process(pid: u32) -> ChildRole {
-    let Some(cmd) = query_command_line(pid) else {
-        return ChildRole::Browser;
-    };
-    if let Some(idx) = cmd.find("--type=") {
-        let rest = &cmd[idx + 7..];
-        let role = rest.split_whitespace().next().unwrap_or("");
-        if role.starts_with("renderer") {
-            return ChildRole::Renderer;
-        } else if role.starts_with("gpu-process") {
-            return ChildRole::Gpu;
-        } else if role.starts_with("utility") || role.starts_with("crashpad") {
-            return ChildRole::Utility;
+fn classify_webview_with_handle(handle: HANDLE, pid: u32, cmd_buf: &mut Vec<u64>) -> ChildRole {
+    if let Some(role) = query_role_from_handle(handle, cmd_buf) {
+        return role;
+    }
+    unsafe {
+        if let Ok(fallback) = OpenProcess(PROCESS_QUERY_INFORMATION, false, pid) {
+            let role = query_role_from_handle(fallback, cmd_buf);
+            let _ = CloseHandle(fallback);
+            if let Some(role) = role {
+                return role;
+            }
         }
     }
     ChildRole::Browser
 }
 
-fn query_command_line(pid: u32) -> Option<String> {
+fn query_role_from_handle(handle: HANDLE, buf: &mut Vec<u64>) -> Option<ChildRole> {
     unsafe {
-        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
-            .or_else(|_| OpenProcess(PROCESS_QUERY_INFORMATION, false, pid))
-            .ok()?;
-
+        if buf.len() < 256 {
+            buf.resize(256, 0);
+        }
         let mut needed: u32 = 0;
-        let _ = NtQueryInformationProcess(
-            handle,
-            PROCESS_COMMAND_LINE_INFORMATION,
-            core::ptr::null_mut(),
-            0,
-            &mut needed,
-        );
-        if needed == 0 || needed > 65536 {
-            let _ = CloseHandle(handle);
-            return None;
-        }
-
-        let buf_len = (needed as usize).div_ceil(size_of::<u64>());
-        let mut buf = vec![0u64; buf_len];
-        let buf_bytes = buf.len() * size_of::<u64>();
-        if buf_bytes < size_of::<UNICODE_STRING>() {
-            let _ = CloseHandle(handle);
-            return None;
-        }
-        let status = NtQueryInformationProcess(
+        let mut status = NtQueryInformationProcess(
             handle,
             PROCESS_COMMAND_LINE_INFORMATION,
             buf.as_mut_ptr().cast(),
-            buf_bytes as u32,
+            (buf.len() * size_of::<u64>()) as u32,
             &mut needed,
         );
-        let _ = CloseHandle(handle);
-
         if status != 0 {
-            return None;
+            if needed == 0 || needed > 65536 {
+                return None;
+            }
+            let buf_len = (needed as usize).div_ceil(size_of::<u64>());
+            if buf.len() < buf_len {
+                buf.resize(buf_len, 0);
+            }
+            if buf.len() * size_of::<u64>() < size_of::<UNICODE_STRING>() {
+                return None;
+            }
+            status = NtQueryInformationProcess(
+                handle,
+                PROCESS_COMMAND_LINE_INFORMATION,
+                buf.as_mut_ptr().cast(),
+                (buf.len() * size_of::<u64>()) as u32,
+                &mut needed,
+            );
+            if status != 0 {
+                return None;
+            }
         }
 
+        let buf_bytes = buf.len() * size_of::<u64>();
         let ustr = &*(buf.as_ptr().cast::<UNICODE_STRING>());
         if ustr.Buffer.is_null() || ustr.Length == 0 {
             return None;
@@ -421,7 +583,7 @@ fn query_command_line(pid: u32) -> Option<String> {
             return None;
         }
         let slice = core::slice::from_raw_parts(ustr.Buffer.0, str_len / 2);
-        Some(String::from_utf16_lossy(slice))
+        Some(classify_from_cmdline_utf16(slice))
     }
 }
 
@@ -495,32 +657,45 @@ mod platform_linux {
         if let Some(parent) = csv_path.parent() {
             let _ = fs::create_dir_all(parent);
         }
-        std::thread::spawn(move || loop {
-            let mut report = sample_process_tree(std::process::id());
-            report.downloader_active = dl_active_count.load(Ordering::Relaxed);
-            if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&csv_path) {
-                let ts = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .map(|d| d.as_secs())
-                    .unwrap_or(0);
-                let _ = writeln!(f, "{ts},{:.1},{:.1}", report.total_private_ws_mb, report.total_ws_mb);
+        std::thread::spawn(move || {
+            let mut status_buf = String::with_capacity(4096);
+            loop {
+                let mut report = sample_process_tree_into(&mut status_buf);
+                report.downloader_active = dl_active_count.load(Ordering::Relaxed);
+                if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&csv_path) {
+                    let ts = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    let _ = writeln!(f, "{ts},{:.1},{:.1}", report.total_private_ws_mb, report.total_ws_mb);
+                }
+                if proxy.send_event(UserEvent::MemorySnapshot(report)).is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_secs(2));
             }
-            if proxy.send_event(UserEvent::MemorySnapshot(report)).is_err() {
-                break;
-            }
-            std::thread::sleep(Duration::from_secs(2));
         });
     }
 
     pub fn sample_process_tree(_root_pid: u32) -> MemoryReport {
+        let mut status_buf = String::with_capacity(4096);
+        sample_process_tree_into(&mut status_buf)
+    }
+
+    fn sample_process_tree_into(status_buf: &mut String) -> MemoryReport {
+        use std::io::Read;
+
         let mut rss_kb = 0.0f64;
         let mut data_kb = 0.0f64;
-        if let Ok(status) = fs::read_to_string("/proc/self/status") {
-            for line in status.lines() {
-                if let Some(rest) = line.strip_prefix("VmRSS:") {
-                    rss_kb = rest.split_whitespace().next().and_then(|s| s.parse().ok()).unwrap_or(0.0);
-                } else if let Some(rest) = line.strip_prefix("VmData:") {
-                    data_kb = rest.split_whitespace().next().and_then(|s| s.parse().ok()).unwrap_or(0.0);
+        status_buf.clear();
+        if let Ok(mut file) = fs::File::open("/proc/self/status") {
+            if file.read_to_string(status_buf).is_ok() {
+                for line in status_buf.lines() {
+                    if let Some(rest) = line.strip_prefix("VmRSS:") {
+                        rss_kb = rest.split_whitespace().next().and_then(|s| s.parse().ok()).unwrap_or(0.0);
+                    } else if let Some(rest) = line.strip_prefix("VmData:") {
+                        data_kb = rest.split_whitespace().next().and_then(|s| s.parse().ok()).unwrap_or(0.0);
+                    }
                 }
             }
         }

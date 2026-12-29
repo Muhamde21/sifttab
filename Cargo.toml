@@ -1,6 +1,6 @@
 [package]
 name = "sifttab"
-version = "0.6.0"
+version = "0.6.1"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 description = "SiftTab — ultra-light Windows & Linux browser built with Rust, WebView2, and WebKitGTK"
@@ -40,7 +40,7 @@ tokio = { version = "1", features = ["net", "macros"] }
 
 [profile.release]
 opt-level = 3
-lto = true
+lto = "fat"
 codegen-units = 1
-strip = true
-panic = "unwind"
+strip = "symbols"
+panic = "abort"

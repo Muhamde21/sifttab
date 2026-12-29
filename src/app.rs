@@ -160,6 +160,182 @@ pub struct App {
     pub pending_permissions: std::collections::HashMap<u64, (String, String)>,
 }
 
+const TAB_INIT_SCRIPT: &str = r#"
+(function() {
+    const post = window.ipc && window.ipc.postMessage
+        ? window.ipc.postMessage.bind(window.ipc)
+        : null;
+    let lastTitle = "";
+    let lastUrl = "";
+    let lastFavicon = "";
+    let metaTimer = 0;
+    function getFavicon() {
+        const link = document.querySelector("link[rel~='icon']");
+        if (link && link.href) return link.href;
+        if (location.protocol === "http:" || location.protocol === "https:") {
+            return location.origin + "/favicon.ico";
+        }
+        return null;
+    }
+    function sendMeta() {
+        if (!post) return;
+        const title = document.title || location.href;
+        const url = location.href;
+        const favicon = getFavicon();
+        const favKey = favicon || "";
+        if (title === lastTitle && url === lastUrl && favKey === lastFavicon) return;
+        lastTitle = title;
+        lastUrl = url;
+        lastFavicon = favKey;
+        try {
+            post(JSON.stringify({
+                type: "page_meta",
+                title,
+                url,
+                favicon
+            }));
+        } catch (_) {}
+    }
+    function scheduleMeta() {
+        if (metaTimer) return;
+        metaTimer = setTimeout(() => {
+            metaTimer = 0;
+            sendMeta();
+        }, 60);
+    }
+    // Essential-First Loading: keep 100% visual layout intact while deferring
+    // offscreen images/iframes, heavy media preloads, and preconnecting hovered links.
+    let essentialDone = false;
+    function prioritizeEssential() {
+        if (essentialDone) return;
+        if (location.protocol !== "http:" && location.protocol !== "https:") return;
+        essentialDone = true;
+        try {
+            // Always-on lightweight YouTube RAM trim: disable heavy GPU backdrop-filter
+            // layers while keeping hover video previews and playback completely intact.
+            const host = (location.hostname || "").toLowerCase();
+            if ((host === "youtube.com" || host.endsWith(".youtube.com")) && !document.getElementById("sift-yt-ram")) {
+                const st = document.createElement("style");
+                st.id = "sift-yt-ram";
+                st.textContent = "ytd-masthead,tp-yt-app-drawer,ytd-miniplayer,.ytp-popup{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;}";
+                (document.head || document.documentElement).appendChild(st);
+            }
+            const applyHints = () => {
+                try {
+                    const foldY = (window.innerHeight || 900) * 1.1;
+                    // Batch DOM reads before writes to avoid synchronous layout thrashing.
+                    const nodes = document.querySelectorAll("img:not([loading]),iframe:not([loading]),video:not([preload]),audio:not([preload])");
+                    const lazyEls = [];
+                    const asyncImgs = [];
+                    const metaMedia = [];
+                    for (let i = 0; i < nodes.length; i++) {
+                        const el = nodes[i];
+                        const tag = el.tagName;
+                        if (tag === "IMG") {
+                            if (el.getBoundingClientRect().top > foldY) lazyEls.push(el);
+                            if (!el.hasAttribute("decoding")) asyncImgs.push(el);
+                        } else if (tag === "IFRAME") {
+                            if (el.getBoundingClientRect().top > foldY) lazyEls.push(el);
+                        } else if (!el.autoplay) {
+                            metaMedia.push(el);
+                        }
+                    }
+                    for (let i = 0; i < lazyEls.length; i++) lazyEls[i].setAttribute("loading", "lazy");
+                    for (let i = 0; i < asyncImgs.length; i++) asyncImgs[i].setAttribute("decoding", "async");
+                    for (let i = 0; i < metaMedia.length; i++) metaMedia[i].setAttribute("preload", "metadata");
+                } catch (_) {}
+            };
+            if (typeof requestAnimationFrame === "function") requestAnimationFrame(applyHints);
+            else applyHints();
+        } catch (_) {}
+    }
+    const preconnected = new Set();
+    function onPointerEnter(e) {
+        if (preconnected.size >= 16) {
+            window.removeEventListener("pointerenter", onPointerEnter, true);
+            return;
+        }
+        const a = e.target && e.target.closest ? e.target.closest("a[href]") : null;
+        if (!a || !a.href) return;
+        try {
+            const u = new URL(a.href);
+            if ((u.protocol === "http:" || u.protocol === "https:") && u.origin !== location.origin && !preconnected.has(u.origin)) {
+                preconnected.add(u.origin);
+                const link = document.createElement("link");
+                link.rel = "preconnect";
+                link.href = u.origin;
+                link.crossOrigin = "anonymous";
+                if (document.head) document.head.appendChild(link);
+                if (preconnected.size >= 16) {
+                    window.removeEventListener("pointerenter", onPointerEnter, true);
+                }
+            }
+        } catch (_) {}
+    }
+    window.addEventListener("pointerenter", onPointerEnter, { capture: true, passive: true });
+    window.addEventListener("DOMContentLoaded", () => {
+        sendMeta();
+        prioritizeEssential();
+        if (post) {
+            try {
+                post(JSON.stringify({ type: "dom_ready" }));
+            } catch (_) {}
+        }
+        const titleEl = document.querySelector("title");
+        if (titleEl) {
+            new MutationObserver(scheduleMeta).observe(titleEl, { childList: true, characterData: true, subtree: true });
+        }
+    });
+    window.addEventListener("load", sendMeta);
+    window.addEventListener("pageshow", sendMeta);
+    window.addEventListener("popstate", scheduleMeta);
+    window.addEventListener("hashchange", scheduleMeta);
+    for (const fnName of ["pushState", "replaceState"]) {
+        const orig = history[fnName];
+        if (typeof orig === "function") {
+            history[fnName] = function(...args) {
+                const res = orig.apply(this, args);
+                scheduleMeta();
+                return res;
+            };
+        }
+    }
+    window.addEventListener("keydown", (e) => {
+        const internalPage = location.protocol === "lite:" ||
+            ((location.protocol === "http:" || location.protocol === "https:") &&
+             location.hostname.toLowerCase().startsWith("lite."));
+        if (!internalPage) return;
+        let action = null;
+        let num = null;
+        if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key >= "1" && e.key <= "9") {
+            action = "switch_num";
+            num = parseInt(e.key, 10);
+        }
+        else if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === "t") action = "new_tab";
+        else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "t") action = "reopen_closed";
+        else if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === "w") action = "close_tab";
+        else if (e.ctrlKey && !e.shiftKey && e.key === "Tab") action = "next_tab";
+        else if (e.ctrlKey && e.shiftKey && e.key === "Tab") action = "prev_tab";
+        else if (e.ctrlKey && e.key.toLowerCase() === "l") action = "focus_address";
+        else if (e.ctrlKey && e.key.toLowerCase() === "j") action = "downloads";
+        else if (e.ctrlKey && e.key.toLowerCase() === "k") action = "quick_switcher";
+        else if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === "f") action = "find";
+        else if (e.key === "F10") action = "zen_mode";
+        else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "b") action = "bookmarks_bar";
+        else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "n") action = "new_private_tab";
+        else if (e.key === "F5" || (e.ctrlKey && e.key.toLowerCase() === "r")) action = "reload";
+        else if (e.altKey && e.key === "ArrowLeft") action = "back";
+        else if (e.altKey && e.key === "ArrowRight") action = "forward";
+        if (action && post) {
+            e.preventDefault();
+            try {
+                post(JSON.stringify({ type: "shortcut", action, num }));
+            } catch (_) {}
+        }
+    }, true);
+})();
+"#;
+
 impl App {
     pub fn new(window: Window, proxy: EventLoopProxy<UserEvent>) -> wry::Result<Self> {
         let size = window.inner_size();
@@ -427,142 +603,7 @@ impl App {
         let page_proxy = self.proxy.clone();
         let new_tab_proxy = self.proxy.clone();
 
-        let init_script = r#"
-            (function() {
-                const post = window.ipc && window.ipc.postMessage
-                    ? window.ipc.postMessage.bind(window.ipc)
-                    : null;
-                function getFavicon() {
-                    const link = document.querySelector("link[rel~='icon']");
-                    if (link && link.href) return link.href;
-                    if (location.protocol === "http:" || location.protocol === "https:") {
-                        return location.origin + "/favicon.ico";
-                    }
-                    return null;
-                }
-                function sendMeta() {
-                    if (!post) return;
-                    try {
-                        post(JSON.stringify({
-                            type: "page_meta",
-                            title: document.title || location.href,
-                            url: location.href,
-                            favicon: getFavicon()
-                        }));
-                    } catch (_) {}
-                }
-                // Essential-First Loading: keep 100% visual layout intact while deferring
-                // offscreen images/iframes, heavy media preloads, and preconnecting hovered links.
-                function prioritizeEssential() {
-                    if (location.protocol !== "http:" && location.protocol !== "https:") return;
-                    const foldY = (window.innerHeight || 900) * 1.1;
-                    try {
-                        document.querySelectorAll("img:not([loading])").forEach((img) => {
-                            const r = img.getBoundingClientRect();
-                            if (r.top > foldY) {
-                                img.setAttribute("loading", "lazy");
-                                if (!img.hasAttribute("decoding")) img.setAttribute("decoding", "async");
-                            } else if (!img.hasAttribute("decoding")) {
-                                img.setAttribute("decoding", "async");
-                            }
-                        });
-                        document.querySelectorAll("iframe:not([loading])").forEach((fr) => {
-                            const r = fr.getBoundingClientRect();
-                            if (r.top > foldY) fr.setAttribute("loading", "lazy");
-                        });
-                        document.querySelectorAll("video:not([preload]), audio:not([preload])").forEach((m) => {
-                            if (!m.autoplay) m.setAttribute("preload", "metadata");
-                        });
-                        // Always-on lightweight YouTube RAM trim: disable heavy GPU backdrop-filter
-                        // layers while keeping hover video previews and playback completely intact.
-                        const host = (location.hostname || "").toLowerCase();
-                        if ((host === "youtube.com" || host.endsWith(".youtube.com")) && !document.getElementById("sift-yt-ram")) {
-                            const st = document.createElement("style");
-                            st.id = "sift-yt-ram";
-                            st.textContent = "ytd-masthead,tp-yt-app-drawer,ytd-miniplayer,.ytp-popup{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;}";
-                            (document.head || document.documentElement).appendChild(st);
-                        }
-                    } catch (_) {}
-                }
-                const preconnected = new Set();
-                window.addEventListener("pointerenter", (e) => {
-                    if (preconnected.size >= 16) return;
-                    const a = e.target && e.target.closest ? e.target.closest("a[href]") : null;
-                    if (!a || !a.href) return;
-                    try {
-                        const u = new URL(a.href);
-                        if ((u.protocol === "http:" || u.protocol === "https:") && u.origin !== location.origin && !preconnected.has(u.origin)) {
-                            preconnected.add(u.origin);
-                            const link = document.createElement("link");
-                            link.rel = "preconnect";
-                            link.href = u.origin;
-                            link.crossOrigin = "anonymous";
-                            document.head && document.head.appendChild(link);
-                        }
-                    } catch (_) {}
-                }, true);
-                window.addEventListener("DOMContentLoaded", () => {
-                    sendMeta();
-                    prioritizeEssential();
-                    if (post) {
-                        try {
-                            post(JSON.stringify({ type: "dom_ready" }));
-                        } catch (_) {}
-                    }
-                    const titleEl = document.querySelector("title");
-                    if (titleEl) {
-                        new MutationObserver(sendMeta).observe(titleEl, { childList: true, characterData: true, subtree: true });
-                    }
-                });
-                window.addEventListener("load", sendMeta);
-                window.addEventListener("pageshow", sendMeta);
-                window.addEventListener("popstate", sendMeta);
-                window.addEventListener("hashchange", sendMeta);
-                for (const fnName of ["pushState", "replaceState"]) {
-                    const orig = history[fnName];
-                    if (typeof orig === "function") {
-                        history[fnName] = function(...args) {
-                            const res = orig.apply(this, args);
-                            setTimeout(sendMeta, 0);
-                            return res;
-                        };
-                    }
-                }
-                window.addEventListener("keydown", (e) => {
-                    const internalPage = location.protocol === "lite:" ||
-                        ((location.protocol === "http:" || location.protocol === "https:") &&
-                         location.hostname.toLowerCase().startsWith("lite."));
-                    if (!internalPage) return;
-                    let action = null;
-                    let num = null;
-                    if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key >= "1" && e.key <= "9") {
-                        action = "switch_num";
-                        num = parseInt(e.key, 10);
-                    }
-                    else if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === "t") action = "new_tab";
-                    else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "t") action = "reopen_closed";
-                    else if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === "w") action = "close_tab";
-                    else if (e.ctrlKey && !e.shiftKey && e.key === "Tab") action = "next_tab";
-                    else if (e.ctrlKey && e.shiftKey && e.key === "Tab") action = "prev_tab";
-                    else if (e.ctrlKey && e.key.toLowerCase() === "l") action = "focus_address";
-                    else if (e.ctrlKey && e.key.toLowerCase() === "j") action = "downloads";
-                    else if (e.ctrlKey && e.key.toLowerCase() === "k") action = "quick_switcher";
-                    else if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === "f") action = "find";
-                    else if (e.key === "F10") action = "zen_mode";
-                    else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "b") action = "bookmarks_bar";
-                    else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "n") action = "new_private_tab";
-                    else if (e.key === "F5" || (e.ctrlKey && e.key.toLowerCase() === "r")) action = "reload";
-                    else if (e.altKey && e.key === "ArrowLeft") action = "back";
-                    else if (e.altKey && e.key === "ArrowRight") action = "forward";
-                    if (action && post) {
-                        e.preventDefault();
-                        try {
-                            post(JSON.stringify({ type: "shortcut", action, num }));
-                        } catch (_) {}
-                    }
-                }, true);
-            })();
-            "#;
+        let init_script = TAB_INIT_SCRIPT;
 
         let lite_cache = Arc::clone(&self.lite_cache);
 
@@ -1076,8 +1117,8 @@ impl App {
                                 .filter(|t| {
                                     t.id != id
                                         && t.is_private == context_private
-                                        && extract_origin(&t.url)
-                                            .is_some_and(|(_, host)| host == site)
+                                        && extract_origin_parts(&t.url)
+                                            .is_some_and(|(_, host)| host.eq_ignore_ascii_case(site))
                                 })
                                 .map(|t| t.id)
                                 .collect();
@@ -1207,11 +1248,10 @@ impl App {
                         .tab_manager
                         .tabs
                         .sort_by_cached_key(|tab| tab.title.to_lowercase()),
-                    "sort_site" => self.tab_manager.tabs.sort_by(|a, b| {
-                        extract_origin(&a.url)
+                    "sort_site" => self.tab_manager.tabs.sort_by_cached_key(|tab| {
+                        extract_origin(&tab.url)
                             .map(|(_, h)| h)
                             .unwrap_or_default()
-                            .cmp(&extract_origin(&b.url).map(|(_, h)| h).unwrap_or_default())
                     }),
                     "reverse" => self.tab_manager.tabs.reverse(),
                     "group_site" => {
@@ -1309,23 +1349,26 @@ impl App {
                 let prev_id = self.tab_manager.active_id;
                 if self.tab_manager.switch_to(id) {
                     if let Some(pid) = prev_id.filter(|p| *p != id) {
-                        let should_sleep = self
+                        let (should_sleep, prev_view_exists) = self
                             .tab_manager
                             .tabs
                             .iter()
                             .find(|t| t.id == pid)
                             .map(|t| {
-                                !t.no_sleep
+                                let sleep = !t.no_sleep
                                     && !self.settings.is_sleep_whitelisted(&t.url)
                                     && self.settings.is_sleep_blacklisted(&t.url)
-                                    && !self.download_manager.is_tab_active_download(pid)
+                                    && !self.download_manager.is_tab_active_download(pid);
+                                (sleep, t.view.is_some())
                             })
-                            .unwrap_or(false);
+                            .unwrap_or((false, false));
                         if should_sleep {
                             self.force_sleep_tab_state(pid);
-                        } else if let Some(prev_tab) = self.tab_manager.tabs.iter().find(|t| t.id == pid) {
-                            if let Some(view) = &prev_tab.view {
-                                webview2_ext::set_memory_target(view, MemoryTarget::Low);
+                        } else if prev_view_exists {
+                            if let Some(prev_tab) = self.tab_manager.tabs.iter().find(|t| t.id == pid) {
+                                if let Some(view) = &prev_tab.view {
+                                    webview2_ext::set_memory_target(view, MemoryTarget::Low);
+                                }
                             }
                         }
                     }
@@ -1479,37 +1522,46 @@ impl App {
     pub fn handle_page_message(&mut self, tab_id: u32, sender_uri: &str, msg: PageToRust) {
         match msg {
             PageToRust::PageMeta {
-                title,
-                url,
+                mut title,
+                mut url,
                 favicon,
             } => {
-                let bounded_title: String = title.chars().take(512).collect();
-                let bounded_url: String = url.chars().take(4096).collect();
+                truncate_chars(&mut title, 512);
+                truncate_chars(&mut url, 4096);
+                let mut ui_dirty = false;
+                let mut record_hist = false;
                 if let Some(tab) = self.tab_manager.get_mut(tab_id) {
-                    if !bounded_title.is_empty() {
-                        tab.title = bounded_title.clone();
+                    let mut title_changed = false;
+                    if !title.is_empty() && tab.title != title {
+                        tab.title = title.clone();
+                        title_changed = true;
+                        ui_dirty = true;
                     }
-                    let ephemeral = crate::ipc::is_ephemeral_or_error_url(&bounded_url);
-                    let url_trusted = !bounded_url.is_empty()
+                    let ephemeral = crate::ipc::is_ephemeral_or_error_url(&url);
+                    let url_trusted = !url.is_empty()
                         && !ephemeral
-                        && is_page_meta_url_trusted(sender_uri, &bounded_url);
-                    if url_trusted {
-                        tab.url = bounded_url.clone();
+                        && is_page_meta_url_trusted(sender_uri, &url);
+                    let mut url_changed = false;
+                    if url_trusted && tab.url != url {
+                        tab.url = url.clone();
+                        url_changed = true;
+                        ui_dirty = true;
                     }
-                    if favicon.is_some() {
+                    if favicon.is_some() && tab.favicon != favicon {
                         tab.favicon = favicon;
+                        ui_dirty = true;
                     }
-                    if url_trusted && !tab.is_private {
-                        storage::record_history(
-                            &self.history_path,
-                            &mut self.history,
-                            &bounded_url,
-                            &bounded_title,
-                        );
-                        if let Ok(mut c) = self.lite_cache.write() {
-                            c.history = self.history.clone();
-                        }
+                    record_hist = url_trusted
+                        && !tab.is_private
+                        && (url_changed || (title_changed && !title.is_empty()));
+                }
+                if record_hist {
+                    storage::record_history(&self.history_path, &mut self.history, &url, &title);
+                    if let Ok(mut c) = self.lite_cache.try_write() {
+                        c.history = self.history.clone();
                     }
+                }
+                if ui_dirty {
                     self.sync_ui();
                 }
             }
@@ -2278,9 +2330,12 @@ impl App {
             bench.peak_main_pws_mb = bench.peak_main_pws_mb.max(report.main_private_ws_mb);
         }
         self.last_private_ws_mb = report.total_private_ws_mb;
-        if let Ok(mut c) = self.lite_cache.write() {
-            c.last_pws = self.last_private_ws_mb;
-            c.open_tabs = self.tab_manager.tabs.len();
+        let open_tabs = self.tab_manager.tabs.len();
+        if let Ok(mut c) = self.lite_cache.try_write() {
+            if (c.last_pws - self.last_private_ws_mb).abs() >= 0.5 || c.open_tabs != open_tabs {
+                c.last_pws = self.last_private_ws_mb;
+                c.open_tabs = open_tabs;
+            }
         }
         self.expire_stale_prewake();
         let heavy_warning = self.evaluate_budget_policy(&report);
@@ -2831,9 +2886,12 @@ impl App {
 
     pub fn handle_audio_changed(&mut self, tab_id: u32, playing: bool) {
         if let Some(tab) = self.tab_manager.get_mut(tab_id) {
-            tab.no_sleep =
+            let new_no_sleep =
                 tab.pinned || playing || self.settings.is_sleep_whitelisted(&tab.url);
-            self.sync_ui();
+            if tab.no_sleep != new_no_sleep {
+                tab.no_sleep = new_no_sleep;
+                self.sync_ui();
+            }
         }
     }
 
@@ -2841,7 +2899,7 @@ impl App {
         if let Some(tab) = self.tab_manager.get_mut(tab_id) {
             tab.blocked_count = tab.blocked_count.saturating_add(1);
             if self.tab_manager.active_id == Some(tab_id)
-                && self.last_adblock_sync.elapsed() >= std::time::Duration::from_millis(150)
+                && self.last_adblock_sync.elapsed() >= std::time::Duration::from_millis(250)
             {
                 self.last_adblock_sync = Instant::now();
                 self.sync_ui();
@@ -3560,10 +3618,16 @@ impl App {
         self.dl_active_count
             .store(active_downloads, Ordering::Relaxed);
         let mut ui_tabs = self.tab_manager.ui_state();
-        for t in &mut ui_tabs {
-            if self.download_manager.is_tab_active_download(t.id) {
-                t.no_sleep = true;
+        if active_downloads > 0 {
+            for t in &mut ui_tabs {
+                if self.download_manager.is_tab_active_download(t.id) {
+                    t.no_sleep = true;
+                }
             }
+        }
+        let mut bookmarks = Vec::with_capacity(self.bookmarks.len().min(10));
+        for b in self.bookmarks.iter().take(10) {
+            bookmarks.push((b.title.clone(), b.url.clone()));
         }
         let payload = RustToUi::SyncState {
             tabs: ui_tabs,
@@ -3574,12 +3638,7 @@ impl App {
             performance_mode: self.settings.performance_mode,
             active_downloads,
             ui_lang: self.settings.ui_lang.clone(),
-            bookmarks: self
-                .bookmarks
-                .iter()
-                .take(10)
-                .map(|b| (b.title.clone(), b.url.clone()))
-                .collect(),
+            bookmarks,
         };
         if let Ok(json) = serde_json::to_string(&payload) {
             let _ = self
@@ -3702,9 +3761,27 @@ fn build_chrome_html() -> String {
     let tokens = include_str!("../ui/tokens.css");
     let css = include_str!("../ui/style.css");
     let js = include_str!("../ui/app.js");
-    html.replace("/*__TOKENS__*/", tokens)
-        .replace("/*__STYLE__*/", css)
-        .replace("/*__SCRIPT__*/", js)
+    let mut out = String::with_capacity(html.len() + tokens.len() + css.len() + js.len());
+    let mut rest = html;
+    for (marker, replacement) in [
+        ("/*__TOKENS__*/", tokens),
+        ("/*__STYLE__*/", css),
+        ("/*__SCRIPT__*/", js),
+    ] {
+        if let Some(pos) = rest.find(marker) {
+            out.push_str(&rest[..pos]);
+            out.push_str(replacement);
+            rest = &rest[pos + marker.len()..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn truncate_chars(s: &mut String, max_chars: usize) {
+    if let Some((idx, _)) = s.char_indices().nth(max_chars) {
+        s.truncate(idx);
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -3746,12 +3823,20 @@ fn sanitize_settings(s: &mut Settings) {
     s.ui_lang = pages::allowed_ui_lang(&s.ui_lang).to_string();
 }
 
-fn extract_origin(url: &str) -> Option<(String, String)> {
-    let lower = url.trim().to_ascii_lowercase();
-    let (scheme, rest) = if let Some(r) = lower.strip_prefix("https://") {
-        ("https", r)
+fn extract_origin_parts(url: &str) -> Option<(&'static str, &str)> {
+    let trimmed = url.trim();
+    let (scheme, rest) = if trimmed
+        .get(..8)
+        .is_some_and(|s| s.eq_ignore_ascii_case("https://"))
+    {
+        ("https", &trimmed[8..])
+    } else if trimmed
+        .get(..7)
+        .is_some_and(|s| s.eq_ignore_ascii_case("http://"))
+    {
+        ("http", &trimmed[7..])
     } else {
-        ("http", lower.strip_prefix("http://")?)
+        return None;
     };
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     let host_port = authority
@@ -3761,7 +3846,12 @@ fn extract_origin(url: &str) -> Option<(String, String)> {
     if host_port.is_empty() {
         return None;
     }
-    Some((scheme.to_string(), host_port.to_string()))
+    Some((scheme, host_port))
+}
+
+fn extract_origin(url: &str) -> Option<(String, String)> {
+    let (scheme, host_port) = extract_origin_parts(url)?;
+    Some((scheme.to_string(), host_port.to_ascii_lowercase()))
 }
 
 fn duplicate_url_key(url: &str) -> String {
@@ -3781,13 +3871,13 @@ fn duplicate_url_key(url: &str) -> String {
 }
 
 fn is_page_meta_url_trusted(sender_uri: &str, reported_url: &str) -> bool {
-    let Some(sender_origin) = extract_origin(sender_uri) else {
+    let Some((sender_scheme, sender_host)) = extract_origin_parts(sender_uri) else {
         return true;
     };
-    let Some(reported_origin) = extract_origin(reported_url) else {
+    let Some((reported_scheme, reported_host)) = extract_origin_parts(reported_url) else {
         return false;
     };
-    sender_origin == reported_origin
+    sender_scheme == reported_scheme && sender_host.eq_ignore_ascii_case(reported_host)
 }
 
 /// Rejects plaintext or malformed payloads so `vault.enc.json` can only store

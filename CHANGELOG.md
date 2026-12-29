@@ -2,6 +2,15 @@
 
 All notable changes to **SiftTab** are documented here.
 
+## [0.6.1] - 2026-12-29
+### Performance
+- **Release binary & hot-path optimization (`Cargo.toml`, `src/adblock.rs`, `src/memory_monitor.rs`, `src/app.rs`, `ui/index.html`, `ui/app.js`):**
+  - Enabled `panic = "abort"` (verified zero `catch_unwind` usage), `lto = "fat"`, `codegen-units = 1`, and `strip = "symbols"` → **`6.03 MB`** release binary.
+  - Eliminated per-request whitelist `String` allocations in `adblock.rs` using ASCII byte checks and a 253-byte stack buffer; streamed EasyList/EasyPrivacy into a pre-sized buffer.
+  - Eliminated 200–400 per-poll `String` allocations in `memory_monitor.rs` (direct UTF-16 matching for `msedgewebview2.exe` and `--type=`, reused `SampleScratch`/`cmd_buf`, single `OpenProcess` handle per WebView2 process).
+  - Hoisted `TAB_INIT_SCRIPT` to `&'static str`, batched DOM reads in `requestAnimationFrame` (keeping YouTube hover previews intact), deduplicated `sendMeta()`/`record_history`/`lite_cache`/`sync_ui`, and bumped adblock UI sync throttle to `250ms`.
+  - Added CSS `contain: layout style` across chrome containers, cached `closeBtn`/`activeTabId`, lazy `tab-mute` nodes, `DocumentFragment` batching, and `tabSyncGen` diffing in `ui/app.js`.
+
 ## [0.6.0] - 2026-12-29
 ### Performance
 - **Always-on media & YouTube RAM optimization (`src/app.rs`, `src/settings.rs`):**

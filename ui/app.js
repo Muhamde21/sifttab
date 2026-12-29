@@ -280,8 +280,7 @@
     setAttrs(updateSkip, "update_skip_title", null);
 
     for (const rec of tabNodes.values()) {
-      const closeBtn = rec.el.querySelector(".tab-close");
-      setAttrs(closeBtn, "close_tab_title", "close_tab_label");
+      setAttrs(rec.closeBtn, "close_tab_title", "close_tab_label");
       if (rec.tabRef) updateTabNode(rec, rec.tabRef);
     }
   }
@@ -336,6 +335,28 @@
   const collapsedGroups = new Set();
   const ctxMenu = document.getElementById("tab-ctx-menu");
   let lastLiveRamEstMb = 0;
+  let activeTabId = null;
+  let tabSyncGen = 0;
+  let lastPerfAttr = null;
+  let lastWhitelisted = null;
+  let lastBlockedText = null;
+  let lastBookmarked = null;
+  let lastActiveDl = -1;
+  let lastIsHttp = null;
+  let lastBookmarks = null;
+  let lastSuggestionsTop = -1;
+  let lastExtraH = -1;
+  let lastHeavyWarning = null;
+  let lastRamText = null;
+  let lastRamTitle = null;
+
+  if (bookmarksBar) {
+    bookmarksBar.addEventListener("click", (e) => {
+      const btn = e.target.closest(".bm-chip");
+      if (!btn || !btn.dataset.url) return;
+      send({ type: "navigate", input: btn.dataset.url });
+    });
+  }
 
   function hideCtxMenu() {
     if (!ctxMenu || ctxMenu.hidden) return;
@@ -495,10 +516,33 @@
       if (rec && rec.tabRef) openTabContextMenu(e.clientX, e.clientY, rec.tabRef);
     });
 
-    return { el, stateDot, iconSlot, title, lastFavicon: null, clearHoverTimer, tabRef: tab };
+    return { el, stateDot, iconSlot, title, closeBtn: close, muteBtn: null, groupTag: null, lastFavicon: null, seenGen: 0, clearHoverTimer, tabRef: tab };
+  }
+
+  function buildTabTooltip(tab, state) {
+    const ramHint =
+      state === "sleeping"
+        ? " | " + t("est_ram") + ": ~0 MB (" + t("state_sleeping") + ")"
+        : state === "suspended"
+          ? " | " + t("est_ram") + ": " + t("est_ram_low") + " (" + t("state_suspended") + ")"
+          : lastLiveRamEstMb > 0
+            ? " | " + t("est_ram") + ": ~" + lastLiveRamEstMb + " MB"
+            : "";
+    return (
+      (tab.title || tab.url) +
+      (tab.group ? " [" + t("group_label", { g: tab.group }) + "]" : "") +
+      (state === "suspended" ? " [" + t("state_suspended") + "]" : state === "sleeping" ? " [" + t("state_sleeping") + "]" : "") +
+      (tab.no_sleep ? " [" + t("state_protected") + "]" : "") +
+      ramHint
+    );
   }
 
   function ensureMuteBtn(rec, tab) {
+    const show = !!(tab.muted || tab.no_sleep);
+    if (!show) {
+      if (rec.muteBtn && !rec.muteBtn.hidden) rec.muteBtn.hidden = true;
+      return;
+    }
     if (!rec.muteBtn) {
       const btn = document.createElement("button");
       btn.type = "button";
@@ -509,19 +553,22 @@
         e.stopPropagation();
         send({ type: "toggle_mute_tab", id: Number(rec.el.dataset.id) });
       });
-      rec.el.insertBefore(btn, rec.el.querySelector(".tab-close"));
+      rec.el.insertBefore(btn, rec.closeBtn);
       rec.muteBtn = btn;
     }
-    const show = !!(tab.muted || tab.no_sleep);
-    rec.muteBtn.hidden = !show;
-    rec.muteBtn.textContent = tab.muted ? "🔇" : "🔊";
-    rec.muteBtn.title = tab.muted ? t("unmute_tab") : t("mute_tab");
+    if (rec.muteBtn.hidden) rec.muteBtn.hidden = false;
+    const nextText = tab.muted ? "🔇" : "🔊";
+    if (rec.muteBtn.textContent !== nextText) rec.muteBtn.textContent = nextText;
+    const nextTitle = tab.muted ? t("unmute_tab") : t("mute_tab");
+    if (rec.muteBtn.title !== nextTitle) rec.muteBtn.title = nextTitle;
   }
 
   function updateTabNode(rec, tab) {
     rec.tabRef = tab;
     const state = tab.state || "live";
-    rec.el.dataset.state = state;
+    if (rec.el.dataset.state !== state) {
+      rec.el.dataset.state = state;
+    }
     const wasActive = rec.el.classList.contains("active");
     const isCollapsed = !!(tab.group && collapsedGroups.has(tab.group) && !tab.active);
 
@@ -561,10 +608,12 @@
         rec.el.insertBefore(gt, rec.title);
         rec.groupTag = gt;
       }
-      rec.groupTag.hidden = false;
-      rec.groupTag.textContent = (tab.pinned ? "📌 " : "") + tab.group;
-      rec.groupTag.title = t("group_tag_title", { g: tab.group });
-    } else if (rec.groupTag) {
+      if (rec.groupTag.hidden) rec.groupTag.hidden = false;
+      const nextGroupText = (tab.pinned ? "📌 " : "") + tab.group;
+      if (rec.groupTag.textContent !== nextGroupText) rec.groupTag.textContent = nextGroupText;
+      const nextGroupTitle = t("group_tag_title", { g: tab.group });
+      if (rec.groupTag.title !== nextGroupTitle) rec.groupTag.title = nextGroupTitle;
+    } else if (rec.groupTag && !rec.groupTag.hidden) {
       rec.groupTag.hidden = true;
     }
 
@@ -574,20 +623,7 @@
     }
     ensureMuteBtn(rec, tab);
 
-    const ramHint =
-      state === "sleeping"
-        ? " | " + t("est_ram") + ": ~0 MB (" + t("state_sleeping") + ")"
-        : state === "suspended"
-          ? " | " + t("est_ram") + ": " + t("est_ram_low") + " (" + t("state_suspended") + ")"
-          : lastLiveRamEstMb > 0
-            ? " | " + t("est_ram") + ": ~" + lastLiveRamEstMb + " MB"
-            : "";
-    const nextTooltip =
-      (tab.title || tab.url) +
-      (tab.group ? " [" + t("group_label", { g: tab.group }) + "]" : "") +
-      (state === "suspended" ? " [" + t("state_suspended") + "]" : state === "sleeping" ? " [" + t("state_sleeping") + "]" : "") +
-      (tab.no_sleep ? " [" + t("state_protected") + "]" : "") +
-      ramHint;
+    const nextTooltip = buildTabTooltip(tab, state);
     if (rec.el.title !== nextTooltip) {
       rec.el.title = nextTooltip;
     }
@@ -619,16 +655,11 @@
   const TAB_DRAG_MIME = "application/x-sifttab-id";
 
   function syncTabsIncremental(tabs) {
-    const incomingIds = new Set(tabs.map((t) => t.id));
-    for (const [id, rec] of tabNodes.entries()) {
-      if (!incomingIds.has(id)) {
-        rec.clearHoverTimer();
-        rec.el.remove();
-        tabNodes.delete(id);
-      }
-    }
+    const gen = ++tabSyncGen;
+    let nextActiveId = null;
     for (let i = 0; i < tabs.length; i++) {
       const tab = tabs[i];
+      if (tab.active) nextActiveId = tab.id;
       let rec = tabNodes.get(tab.id);
       if (!rec) {
         rec = createTabNode(tab);
@@ -648,7 +679,7 @@
           rec.el.classList.remove("drag-over");
         });
         rec.el.addEventListener("dragend", () => {
-          for (const child of tabsContainer.children) child.classList.remove("drag-over");
+          for (const r of tabNodes.values()) r.el.classList.remove("drag-over");
         });
         rec.el.addEventListener("drop", (e) => {
           e.preventDefault();
@@ -657,9 +688,11 @@
           if (raw === "") return;
           const draggedId = Number(raw);
           if (!Number.isInteger(draggedId) || draggedId === tab.id) return;
-          const ids = Array.from(tabsContainer.children)
-            .map((el) => Number(el.dataset.id))
-            .filter((n) => Number.isInteger(n));
+          const ids = [];
+          for (let j = 0; j < tabsContainer.children.length; j++) {
+            const n = Number(tabsContainer.children[j].dataset.id);
+            if (Number.isInteger(n)) ids.push(n);
+          }
           const from = ids.indexOf(draggedId);
           const to = ids.indexOf(tab.id);
           if (from < 0 || to < 0) return;
@@ -669,6 +702,7 @@
         });
         tabNodes.set(tab.id, rec);
       }
+      rec.seenGen = gen;
       const becameActive = updateTabNode(rec, tab);
       const currentAtIndex = tabsContainer.children[i];
       if (currentAtIndex !== rec.el) {
@@ -678,49 +712,98 @@
         rec.el.scrollIntoView({ block: "nearest", inline: "nearest" });
       }
     }
+    for (const [id, rec] of tabNodes.entries()) {
+      if (rec.seenGen !== gen) {
+        rec.clearHoverTimer();
+        rec.el.remove();
+        tabNodes.delete(id);
+      }
+    }
+    activeTabId = nextActiveId;
+  }
+
+  function bookmarksEqual(a, b) {
+    if (a === b) return true;
+    if (!a || !b || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (a[i][0] !== b[i][0] || a[i][1] !== b[i][1]) return false;
+    }
+    return true;
   }
 
   window.__onRustMessage = function (msg) {
     if (msg.type === "sync_state") {
-      document.documentElement.dataset.perf = msg.performance_mode ? "on" : "off";
+      const nextPerf = msg.performance_mode ? "on" : "off";
+      if (lastPerfAttr !== nextPerf) {
+        lastPerfAttr = nextPerf;
+        document.documentElement.dataset.perf = nextPerf;
+      }
       applyLanguage(msg.ui_lang);
       syncTabsIncremental(msg.tabs || []);
-      if (document.activeElement !== addressInput) {
-        addressInput.value = msg.active_url || "";
+      const u = msg.active_url || "";
+      if (document.activeElement !== addressInput && addressInput.value !== u) {
+        addressInput.value = u;
       }
-      const blocked = msg.active_blocked || 0;
-      adblockText.textContent = msg.active_whitelisted ? t("adblock_off") : String(blocked);
-      adblockBadge.classList.toggle("whitelisted", !!msg.active_whitelisted);
+      const isWhitelisted = !!msg.active_whitelisted;
+      const nextBlockedText = isWhitelisted ? t("adblock_off") : String(msg.active_blocked || 0);
+      if (lastBlockedText !== nextBlockedText) {
+        lastBlockedText = nextBlockedText;
+        adblockText.textContent = nextBlockedText;
+      }
+      if (lastWhitelisted !== isWhitelisted) {
+        lastWhitelisted = isWhitelisted;
+        adblockBadge.classList.toggle("whitelisted", isWhitelisted);
+      }
 
-      starBtn.classList.toggle("bookmarked", !!msg.active_bookmarked);
-      starIconUse.setAttribute("href", msg.active_bookmarked ? "#i-star-fill" : "#i-star");
+      const isBookmarked = !!msg.active_bookmarked;
+      if (lastBookmarked !== isBookmarked) {
+        lastBookmarked = isBookmarked;
+        starBtn.classList.toggle("bookmarked", isBookmarked);
+        starIconUse.setAttribute("href", isBookmarked ? "#i-star-fill" : "#i-star");
+      }
 
       const actDl = msg.active_downloads || 0;
-      dlBadgeText.hidden = actDl === 0;
-      if (actDl > 0) dlBadgeText.textContent = String(actDl);
+      if (lastActiveDl !== actDl) {
+        lastActiveDl = actDl;
+        dlBadgeText.hidden = actDl === 0;
+        if (actDl > 0) dlBadgeText.textContent = String(actDl);
+      }
 
-      const u = msg.active_url || "";
       const isHttp = u.startsWith("http://");
-      secIcon.classList.toggle("warn", isHttp);
-      secIconUse.setAttribute("href", isHttp ? "#i-warn" : "#i-lock");
+      if (lastIsHttp !== isHttp) {
+        lastIsHttp = isHttp;
+        secIcon.classList.toggle("warn", isHttp);
+        secIconUse.setAttribute("href", isHttp ? "#i-warn" : "#i-lock");
+      }
 
-      if (bookmarksBar && Array.isArray(msg.bookmarks)) {
-        bookmarksBar.innerHTML = "";
-        for (const [bTitle, bUrl] of msg.bookmarks) {
+      if (bookmarksBar && Array.isArray(msg.bookmarks) && !bookmarksEqual(lastBookmarks, msg.bookmarks)) {
+        lastBookmarks = msg.bookmarks.map((pair) => [pair[0], pair[1]]);
+        const frag = document.createDocumentFragment();
+        for (let i = 0; i < lastBookmarks.length; i++) {
+          const [bTitle, bUrl] = lastBookmarks[i];
           const btn = document.createElement("button");
           btn.type = "button";
           btn.className = "bm-chip";
           btn.textContent = bTitle || bUrl;
           btn.title = bUrl;
-          btn.addEventListener("click", () => send({ type: "navigate", input: bUrl }));
-          bookmarksBar.appendChild(btn);
+          btn.dataset.url = bUrl;
+          frag.appendChild(btn);
         }
+        bookmarksBar.replaceChildren(frag);
       }
     } else if (msg.type === "suggestions") {
-      suggestionsEl.innerHTML = "";
       const items = msg.items || [];
-      suggestionsEl.hidden = items.length === 0;
-      for (const [title, url] of items) {
+      if (items.length === 0) {
+        if (!suggestionsEl.hidden) {
+          suggestionsEl.replaceChildren();
+          suggestionsEl.hidden = true;
+          syncChromeHeightOuter();
+        }
+        return;
+      }
+      const frag = document.createDocumentFragment();
+      for (let i = 0; i < items.length; i++) {
+        const [title, url] = items[i];
         const div = document.createElement("div");
         div.className = "suggestion-item";
         div.textContent = title + " — " + url;
@@ -730,28 +813,37 @@
           syncChromeHeightOuter();
           send({ type: "navigate", input: url });
         });
-        suggestionsEl.appendChild(div);
+        frag.appendChild(div);
       }
+      suggestionsEl.replaceChildren(frag);
+      suggestionsEl.hidden = false;
       syncChromeHeightOuter();
     } else if (msg.type === "focus_address_bar") {
       addressInput.focus();
       addressInput.select();
     } else if (msg.type === "memory_update" && msg.report) {
       const r = msg.report;
-      lastLiveRamEstMb = r.renderer_count > 0 ? Math.round(r.renderers_private_ws_mb / r.renderer_count) : 0;
-      for (const rec of tabNodes.values()) {
-        if (rec.tabRef && rec.el.dataset.state === "live") {
-          const tab = rec.tabRef;
-          rec.el.title =
-            (tab.title || tab.url) +
-            (tab.group ? " [" + t("group_label", { g: tab.group }) + "]" : "") +
-            (tab.no_sleep ? " [" + t("state_protected") + "]" : "") +
-            (lastLiveRamEstMb > 0 ? " | " + t("est_ram") + ": ~" + lastLiveRamEstMb + " MB" : "");
+      const nextEstMb = r.renderer_count > 0 ? Math.round(r.renderers_private_ws_mb / r.renderer_count) : 0;
+      if (nextEstMb !== lastLiveRamEstMb) {
+        lastLiveRamEstMb = nextEstMb;
+        for (const rec of tabNodes.values()) {
+          if (rec.tabRef && rec.el.dataset.state === "live") {
+            const nextTooltip = buildTabTooltip(rec.tabRef, "live");
+            if (rec.el.title !== nextTooltip) rec.el.title = nextTooltip;
+          }
         }
       }
-      heavyBadge.hidden = !msg.heavy_warning;
-      ramBadge.textContent = t("ram_prefix") + Math.round(r.total_private_ws_mb) + " MB";
-      ramBadge.title =
+      const nextHeavy = !msg.heavy_warning;
+      if (lastHeavyWarning !== nextHeavy) {
+        lastHeavyWarning = nextHeavy;
+        heavyBadge.hidden = nextHeavy;
+      }
+      const nextRamText = t("ram_prefix") + Math.round(r.total_private_ws_mb) + " MB";
+      if (lastRamText !== nextRamText) {
+        lastRamText = nextRamText;
+        ramBadge.textContent = nextRamText;
+      }
+      const nextRamTitle =
         "Private WS (Task Manager): " + r.total_private_ws_mb + " MB\n" +
         "Private Bytes (Commit): " + r.total_private_mb + " MB | Working Set: " + r.total_ws_mb + " MB\n" +
         "Compressed/Paged Delta: " + r.compressed_or_paged_mb + " MB\n" +
@@ -759,6 +851,10 @@
         "GPU: " + r.gpu_private_ws_mb + " MB | Renderers (" + r.renderer_count + "): " + r.renderers_private_ws_mb + " MB\n" +
         "Downloader (active " + (r.downloader_active || 0) + "): " + (r.downloader_pws_mb || 0) + " MB\n" +
         "Utility/Crashpad: " + r.utility_private_ws_mb + " MB | Processes: " + r.process_count;
+      if (lastRamTitle !== nextRamTitle) {
+        lastRamTitle = nextRamTitle;
+        ramBadge.title = nextRamTitle;
+      }
     } else if (msg.type === "set_theme" && msg.theme) {
       document.documentElement.dataset.theme = msg.theme;
     } else if (msg.type === "permission_prompt") {
@@ -814,7 +910,11 @@
     if (quickSwitcher && !quickSwitcher.hidden) barsHeight += 38;
     if (updatePill && !updatePill.hidden) barsHeight += 32;
     if (bookmarksBar && !bookmarksBar.hidden) barsHeight += 28;
-    if (suggestionsEl) suggestionsEl.style.top = (78 + barsHeight) + "px";
+    const nextTop = 78 + barsHeight;
+    if (suggestionsEl && lastSuggestionsTop !== nextTop) {
+      lastSuggestionsTop = nextTop;
+      suggestionsEl.style.top = nextTop + "px";
+    }
     let overlayH = 0;
     if (suggestionsEl && !suggestionsEl.hidden) {
       overlayH = Math.max(overlayH, suggestionsEl.offsetHeight || 0);
@@ -824,7 +924,11 @@
       const ctxBottom = ctxTop + (ctxMenu.offsetHeight || 200) + 8;
       overlayH = Math.max(overlayH, Math.max(0, ctxBottom - (82 + barsHeight)));
     }
-    send({ type: "set_chrome_extra_height", extra_h: barsHeight + overlayH });
+    const extraH = barsHeight + overlayH;
+    if (lastExtraH !== extraH) {
+      lastExtraH = extraH;
+      send({ type: "set_chrome_extra_height", extra_h: extraH });
+    }
   }
 
   if (updateOpen) updateOpen.addEventListener("click", () => {
@@ -952,11 +1056,7 @@
       send({ type: "reopen_closed" });
     } else if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === "w") {
       e.preventDefault();
-      const active = tabsContainer.querySelector(".tab.active");
-      if (active && active.dataset.id !== undefined) {
-        const id = Number(active.dataset.id);
-        if (Number.isInteger(id)) send({ type: "close_tab", id });
-      }
+      if (Number.isInteger(activeTabId)) send({ type: "close_tab", id: activeTabId });
     } else if (e.ctrlKey && !e.shiftKey && e.key === "Tab") {
       e.preventDefault();
       send({ type: "next_tab" });

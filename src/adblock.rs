@@ -104,20 +104,14 @@ impl Adblocker {
         if !*self.enabled.borrow() {
             return false;
         }
-        let is_http = url
-            .get(..7)
-            .is_some_and(|p| p.eq_ignore_ascii_case("http://"))
-            || url
-                .get(..8)
-                .is_some_and(|p| p.eq_ignore_ascii_case("https://"));
-        if !is_http {
+        if !is_http_url(url) {
             return false;
         }
         {
             let whitelist = self.whitelist.borrow();
             if !whitelist.is_empty() {
                 if let Some(host) = extract_host_slice(source_url) {
-                    if whitelist.contains(&host.to_ascii_lowercase()) {
+                    if contains_host_ignore_case(&whitelist, host) {
                         return false;
                     }
                 }
@@ -131,20 +125,59 @@ impl Adblocker {
     }
 
     pub fn set_whitelist(&self, list: Vec<String>) {
-        let set: HashSet<String> = list
-            .into_iter()
-            .map(|w| w.trim().to_ascii_lowercase())
-            .filter(|w| !w.is_empty())
-            .collect();
-        *self.whitelist.borrow_mut() = set;
+        let mut set = self.whitelist.borrow_mut();
+        set.clear();
+        set.reserve(list.len());
+        for w in list {
+            let trimmed = w.trim();
+            if !trimmed.is_empty() {
+                set.insert(trimmed.to_ascii_lowercase());
+            }
+        }
     }
 }
 
+#[inline]
+fn is_http_url(url: &str) -> bool {
+    let bytes = url.as_bytes();
+    if bytes.len() >= 8 && bytes[..8].eq_ignore_ascii_case(b"https://") {
+        return true;
+    }
+    bytes.len() >= 7 && bytes[..7].eq_ignore_ascii_case(b"http://")
+}
+
+#[inline]
+fn strip_http_scheme(url: &str) -> Option<&str> {
+    let bytes = url.as_bytes();
+    if bytes.len() >= 8 && bytes[..8].eq_ignore_ascii_case(b"https://") {
+        Some(&url[8..])
+    } else if bytes.len() >= 7 && bytes[..7].eq_ignore_ascii_case(b"http://") {
+        Some(&url[7..])
+    } else {
+        None
+    }
+}
+
+fn contains_host_ignore_case(whitelist: &HashSet<String>, host: &str) -> bool {
+    if !host.bytes().any(|b| b.is_ascii_uppercase()) {
+        return whitelist.contains(host);
+    }
+    const MAX_DNS_LEN: usize = 253;
+    if host.len() <= MAX_DNS_LEN {
+        let mut buf = [0u8; MAX_DNS_LEN];
+        let out = &mut buf[..host.len()];
+        out.copy_from_slice(host.as_bytes());
+        out.make_ascii_lowercase();
+        if let Ok(lower) = std::str::from_utf8(out) {
+            return whitelist.contains(lower);
+        }
+    }
+    whitelist.contains(&host.to_ascii_lowercase())
+}
+
 fn extract_host_slice(url: &str) -> Option<&str> {
-    let rest = url
-        .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"))?;
-    let host_port = rest.split('/').next()?;
+    let rest = strip_http_scheme(url)?;
+    let host_port = rest.split(['/', '?', '#']).next()?;
     let host = host_port.split(':').next()?.trim();
     if host.is_empty() {
         None
@@ -172,15 +205,27 @@ fn load_serialized_engine(path: &Path) -> Option<Engine> {
 }
 
 fn build_engine_from_cached_lists(dir: &Path, engine_dat: &Path) -> Option<Engine> {
-    let mut combined = String::from(FALLBACK_RULES);
+    use std::io::Read;
+
+    let mut total_bytes = FALLBACK_RULES.len();
+    for name in ["easylist.txt", "easyprivacy.txt"] {
+        if let Ok(meta) = fs::metadata(dir.join(name)) {
+            total_bytes = total_bytes.saturating_add(meta.len() as usize + 1);
+        }
+    }
+
+    let mut combined = String::with_capacity(total_bytes);
+    combined.push_str(FALLBACK_RULES);
     let mut loaded_any = false;
     for name in ["easylist.txt", "easyprivacy.txt"] {
         let p = dir.join(name);
-        if let Ok(content) = fs::read_to_string(&p) {
-            if !content.is_empty() {
-                combined.push('\n');
-                combined.push_str(&content);
+        if let Ok(mut file) = fs::File::open(&p) {
+            let before = combined.len();
+            combined.push('\n');
+            if file.read_to_string(&mut combined).is_ok() && combined.len() > before + 1 {
                 loaded_any = true;
+            } else {
+                combined.truncate(before);
             }
         }
     }
