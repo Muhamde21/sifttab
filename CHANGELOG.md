@@ -2,6 +2,13 @@
 
 All notable changes to **SiftTab** are documented here.
 
+## [0.6.0] - 2026-12-29
+### Performance
+- **Always-on media & YouTube RAM optimization (`src/app.rs`, `src/settings.rs`):**
+  - Added `--media-cache-size=67108864` (64 MB) to WebView2 flags by default (applied even for existing `settings.json` profiles unless overridden) so heavy video sites like YouTube don't accumulate hundreds of MB of cached video chunks.
+  - Switched outgoing background tabs to `MemoryTarget::Low` immediately on tab switch (and back to `MemoryTarget::Normal` when active) without pausing audio or destroying the page.
+  - Injected a tiny always-on stylesheet on `youtube.com` disabling heavy GPU `backdrop-filter` blur layers on masthead/drawers/popups while keeping **hover video previews and playback completely normal**.
+
 ## [0.5.9] - 2026-12-29
 ### Added
 - **Password Vault upgrades (`lite://passwords`):** added live search/filter, Show/Hide password toggle, Edit existing entry, immediate **Lock** button (clears key and items from memory), encrypted backup export/import (`sifttab-vault-backup.enc.json`, strictly validated via `is_valid_encrypted_vault_blob`), and a 1-click toolbar shortcut (`#passwords-btn`) with EN/AR labels.

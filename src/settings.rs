@@ -63,6 +63,7 @@ impl Default for Settings {
                 String::from("--autoplay-policy=document-user-activation-required"),
                 String::from("--enable-quic"),
                 String::from("--enable-features=BackForwardCache"),
+                String::from("--media-cache-size=67108864"),
             ],
             search_engine: String::from("duckduckgo"),
             performance_mode: false,

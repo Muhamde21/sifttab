@@ -172,8 +172,15 @@ impl App {
         let history_path = data_root.join("history.json");
         let bookmarks_path = data_root.join("bookmarks.json");
         let settings = Settings::load_or_create(&settings_path);
-        if !settings.experimental_flags.is_empty() {
-            let joined = settings.experimental_flags.join(" ");
+        let mut browser_flags = settings.experimental_flags.clone();
+        if !browser_flags
+            .iter()
+            .any(|f| f.starts_with("--media-cache-size="))
+        {
+            browser_flags.push(String::from("--media-cache-size=67108864"));
+        }
+        if !browser_flags.is_empty() {
+            let joined = browser_flags.join(" ");
             std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", &joined);
             log::info!("WebView2 additional browser args: {joined}");
         }
@@ -466,6 +473,15 @@ impl App {
                         document.querySelectorAll("video:not([preload]), audio:not([preload])").forEach((m) => {
                             if (!m.autoplay) m.setAttribute("preload", "metadata");
                         });
+                        // Always-on lightweight YouTube RAM trim: disable heavy GPU backdrop-filter
+                        // layers while keeping hover video previews and playback completely intact.
+                        const host = (location.hostname || "").toLowerCase();
+                        if ((host === "youtube.com" || host.endsWith(".youtube.com")) && !document.getElementById("sift-yt-ram")) {
+                            const st = document.createElement("style");
+                            st.id = "sift-yt-ram";
+                            st.textContent = "ytd-masthead,tp-yt-app-drawer,ytd-miniplayer,.ytp-popup{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;}";
+                            (document.head || document.documentElement).appendChild(st);
+                        }
                     } catch (_) {}
                 }
                 const preconnected = new Set();
@@ -1307,9 +1323,18 @@ impl App {
                             .unwrap_or(false);
                         if should_sleep {
                             self.force_sleep_tab_state(pid);
+                        } else if let Some(prev_tab) = self.tab_manager.tabs.iter().find(|t| t.id == pid) {
+                            if let Some(view) = &prev_tab.view {
+                                webview2_ext::set_memory_target(view, MemoryTarget::Low);
+                            }
                         }
                     }
                     self.wake_if_sleeping(id);
+                    if let Some(active_tab) = self.tab_manager.active() {
+                        if let Some(view) = &active_tab.view {
+                            webview2_ext::set_memory_target(view, MemoryTarget::Normal);
+                        }
+                    }
                     if !self
                         .tab_manager
                         .active()
