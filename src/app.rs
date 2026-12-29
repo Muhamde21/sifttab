@@ -162,6 +162,18 @@ pub struct App {
 
 const TAB_INIT_SCRIPT: &str = r#"
 (function() {
+    // Throttle requestAnimationFrame on hidden background tabs to slash idle CPU/battery
+    // while keeping the active tab at full native 60/120fps and never pausing audio/video.
+    if (typeof window.requestAnimationFrame === "function" && !window.__siftRafWrapped) {
+        window.__siftRafWrapped = true;
+        const _origRaf = window.requestAnimationFrame.bind(window);
+        window.requestAnimationFrame = function(cb) {
+            if (window.__siftBg === true) {
+                return window.setTimeout(function() { cb(performance.now()); }, 250);
+            }
+            return _origRaf(cb);
+        };
+    }
     const post = window.ipc && window.ipc.postMessage
         ? window.ipc.postMessage.bind(window.ipc)
         : null;
@@ -1368,6 +1380,7 @@ impl App {
                             if let Some(prev_tab) = self.tab_manager.tabs.iter().find(|t| t.id == pid) {
                                 if let Some(view) = &prev_tab.view {
                                     webview2_ext::set_memory_target(view, MemoryTarget::Low);
+                                    let _ = view.evaluate_script("window.__siftBg=true;");
                                 }
                             }
                         }
@@ -1376,6 +1389,7 @@ impl App {
                     if let Some(active_tab) = self.tab_manager.active() {
                         if let Some(view) = &active_tab.view {
                             webview2_ext::set_memory_target(view, MemoryTarget::Normal);
+                            let _ = view.evaluate_script("window.__siftBg=false;");
                         }
                     }
                     if !self
@@ -2326,7 +2340,14 @@ impl App {
                 opened_first = true;
                 opened_count += 1;
             } else if opened_count < 20 {
-                let _ = self.create_tab(Some(arg.clone()), false);
+                if let Ok(new_id) = self.create_tab(Some(arg.clone()), false) {
+                    if let Some(t) = self.tab_manager.tabs.iter().find(|t| t.id == new_id) {
+                        if let Some(view) = &t.view {
+                            webview2_ext::set_memory_target(view, MemoryTarget::Low);
+                            let _ = view.evaluate_script("window.__siftBg=true;");
+                        }
+                    }
+                }
                 opened_count += 1;
             }
         }
