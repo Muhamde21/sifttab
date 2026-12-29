@@ -2308,9 +2308,14 @@ impl App {
             }
         }
 
-        // Open any positional http/https URL passed on the command line (e.g. OS link clicks / .desktop %U).
+        // Open positional http/https URLs passed on the command line (e.g. OS link clicks / .desktop %U).
+        let mut opened_first = false;
+        let mut opened_count = 0usize;
         for arg in args.iter().skip(1) {
-            if crate::ipc::is_allowed_external_new_tab(arg) {
+            if !crate::ipc::is_allowed_external_new_tab(arg) {
+                continue;
+            }
+            if !opened_first {
                 let first_id = self.tab_manager.tabs.first().map(|t| t.id).unwrap_or(1);
                 if let Ok(v) = self.build_tab_webview(first_id, arg, true) {
                     if let Some(first) = self.tab_manager.tabs.first_mut() {
@@ -2318,9 +2323,15 @@ impl App {
                         first.url = arg.clone();
                     }
                 }
-                self.sync_ui();
-                break;
+                opened_first = true;
+                opened_count += 1;
+            } else if opened_count < 20 {
+                let _ = self.create_tab(Some(arg.clone()), false);
+                opened_count += 1;
             }
+        }
+        if opened_first {
+            self.sync_ui();
         }
     }
 

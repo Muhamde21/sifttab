@@ -1007,16 +1007,21 @@ mod platform_linux {
     ) {
     }
 
-    pub fn print_page_to_pdf(_view: &WebView, _out_path: &Path) -> bool {
-        false
+    pub fn print_page_to_pdf(view: &WebView, _out_path: &Path) -> bool {
+        // WebKitGTK exposes printing/Save-as-PDF through the native print dialog.
+        view.evaluate_script("window.print();").is_ok()
     }
 
     pub fn complete_permission_deferral(_perm_id: u64, _allow: bool) {}
 
     pub fn set_ram_saver_enabled(_enabled: bool) {}
 
-    pub fn set_muted(_view: &WebView, _muted: bool) -> bool {
-        false
+    pub fn set_muted(view: &WebView, muted: bool) -> bool {
+        let m = if muted { "true" } else { "false" };
+        let js = format!(
+            "(function(){{try{{window.__siftMuted={m};document.querySelectorAll('video,audio').forEach(el=>{{el.muted={m};}});if({m}&&!window.__siftMuteObs){{window.__siftMuteObs=new MutationObserver(()=>{{if(window.__siftMuted)document.querySelectorAll('video,audio').forEach(el=>{{if(!el.muted)el.muted=true;}});}});window.__siftMuteObs.observe(document.documentElement||document.body,{{childList:true,subtree:true}});}}}}catch(_){{}}}})();"
+        );
+        view.evaluate_script(&js).is_ok()
     }
 
     pub fn open_devtools(_view: &WebView) {}
