@@ -10,7 +10,7 @@ data class UpdateInfo(val version: String, val downloadUrl: String, val sha256: 
  * Lightweight zero-dependency GitHub Releases update checker matching PC `src/updater.rs`.
  */
 object UpdateChecker {
-  const val CURRENT_VERSION = "0.8.0"
+  const val CURRENT_VERSION = "0.8.1"
   private const val API_URL = "https://api.github.com/repos/Muhamde21/sifttab/releases/latest"
 
   fun checkLatest(): UpdateInfo? {

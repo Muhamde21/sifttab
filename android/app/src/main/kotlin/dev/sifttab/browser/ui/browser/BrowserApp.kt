@@ -579,7 +579,18 @@ private fun TabWebViewHost(
               vm.showToast(vm.tr("Blocked unsafe URL scheme", "تم حظر رابط غير آمن"))
               return true
             }
-            return !(reqUrl.startsWith("http://", true) || reqUrl.startsWith("https://", true))
+            if (!(reqUrl.startsWith("http://", true) || reqUrl.startsWith("https://", true))) {
+              return true
+            }
+            // Block forced cross-site ad/popunder redirects (e.g. free movie streaming sites).
+            val curState = vm.state.value
+            val pageHost = UrlNormalizer.extractHost(curState.activeTab?.url)
+            if (AdBlocker.shouldBlock(reqUrl, pageHost, curState.settings.adblockEnabled, curState.settings.adblockWhitelist)) {
+              vm.incrementBlocked(tab.id)
+              vm.showToast(vm.tr("Blocked ad redirect", "تم حظر تحويل إعلاني"))
+              return true
+            }
+            return false
           }
 
           override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {

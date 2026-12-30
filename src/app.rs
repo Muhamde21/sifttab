@@ -643,13 +643,28 @@ impl App {
                 .with_extensions_path(ext_dir);
         }
 
+        let nav_adblocker = self.adblocker.clone();
+        let nav_proxy = self.proxy.clone();
+        let nav_source = target_url.to_string();
+        let popup_adblocker = self.adblocker.clone();
+        let popup_proxy = self.proxy.clone();
+        let popup_source = target_url.to_string();
         let view = builder
-            .with_navigation_handler(|uri| {
+            .with_navigation_handler(move |uri| {
                 // Cross-platform scheme guard (protects Linux WebKitGTK as well as Windows).
                 if uri.starts_with("lite://") || uri.starts_with("http://lite.") || uri.starts_with("https://lite.") {
                     return true;
                 }
-                crate::ipc::is_safe_navigation_url(&uri)
+                if !crate::ipc::is_safe_navigation_url(&uri) {
+                    return false;
+                }
+                // Block forced ad/popunder top-level redirects (e.g. free streaming sites).
+                if nav_adblocker.should_block(&uri, &nav_source, "document") {
+                    log::info!("Blocked ad redirect on tab {id}: {uri}");
+                    let _ = nav_proxy.send_event(UserEvent::AdBlocked { tab_id: id });
+                    return false;
+                }
+                true
             })
             .with_custom_protocol("lite".into(), move |_webview_id, req| {
                 let uri = req.uri().to_string();
@@ -795,12 +810,20 @@ impl App {
                 }
             })
             .with_new_window_req_handler(move |url| {
-                if crate::ipc::is_allowed_external_new_tab(&url) {
-                    if let Err(err) = new_tab_proxy.send_event(UserEvent::OpenNewTab(url)) {
-                        log::warn!("Failed to open new tab from window.open: {err}");
-                    }
-                } else {
+                if !crate::ipc::is_allowed_external_new_tab(&url) {
                     log::warn!("Blocked window.open to non-http(s) URL: {url}");
+                    return false;
+                }
+                // Block ad/popunder popups triggered by streaming sites.
+                if popup_adblocker.should_block(&url, &popup_source, "document")
+                    || popup_adblocker.should_block(&url, &popup_source, "popup")
+                {
+                    log::info!("Blocked ad popup on tab {id}: {url}");
+                    let _ = popup_proxy.send_event(UserEvent::AdBlocked { tab_id: id });
+                    return false;
+                }
+                if let Err(err) = new_tab_proxy.send_event(UserEvent::OpenNewTab(url)) {
+                    log::warn!("Failed to open new tab from window.open: {err}");
                 }
                 false
             })

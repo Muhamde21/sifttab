@@ -2,6 +2,12 @@
 
 All notable changes to **SiftTab** are documented here.
 
+## [0.8.1] - 2026-12-30
+### Security & Adblock
+- **Blocked forced ad/popunder redirects & popups (PC & Android):**
+  - On PC (`src/app.rs`), `with_navigation_handler` and `with_new_window_req_handler` now check the EasyList/EasyPrivacy `Adblocker` (`document` / `popup`) before navigating or opening new tabs, stopping streaming-site redirects and incrementing the shield counter.
+  - On Android (`BrowserApp.kt`, `AdBlocker.kt`), `shouldOverrideUrlLoading` now blocks forced cross-site ad redirects and adds 35+ common streaming popunder/redirect domains.
+
 ## [0.8.0] - 2026-12-29
 ### Added
 - **YouTube `Lite` Player (PC & Android & iOS scaffold):** 1-click button on YouTube `/watch`, `/shorts`, `/live`, and `youtu.be` URLs opens `youtube-nocookie.com/embed/{id}?autoplay=1` without YouTube's heavy sidebar/comments/Polymer shell.
