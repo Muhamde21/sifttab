@@ -17,6 +17,44 @@
   const updatePill = document.getElementById("update-pill");
   const bookmarksBar = document.getElementById("bookmarks-bar");
 
+  // Derives and applies a full window Liquid Glass palette matching the chosen wallpaper hue.
+  function applyFullWallpaperPalette(hex) {
+    const root = document.documentElement.style;
+    const keys = ["--accent", "--bg", "--surface", "--surface-hover", "--surface-input", "--border", "--glass-tint"];
+    if (!hex || !/^#[0-9a-fA-F]{6}$/.test(hex)) {
+      keys.forEach((k) => root.removeProperty(k));
+      return;
+    }
+    const r = parseInt(hex.slice(1, 3), 16) / 255;
+    const g = parseInt(hex.slice(3, 5), 16) / 255;
+    const b = parseInt(hex.slice(5, 7), 16) / 255;
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+    let h = 0;
+    if (d > 0) {
+      if (mx === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60;
+      else if (mx === g) h = ((b - r) / d + 2) * 60;
+      else h = ((r - g) / d + 4) * 60;
+    }
+    const hue = h.toFixed(0);
+    const isLight = document.documentElement.dataset.theme === "light";
+    root.setProperty("--accent", hex);
+    if (isLight) {
+      root.setProperty("--bg", `hsl(${hue}, 26%, 94%)`);
+      root.setProperty("--surface", `hsl(${hue}, 24%, 98%)`);
+      root.setProperty("--surface-hover", `hsl(${hue}, 24%, 88%)`);
+      root.setProperty("--surface-input", `hsl(${hue}, 26%, 95%)`);
+      root.setProperty("--border", `hsl(${hue}, 20%, 80%)`);
+      root.setProperty("--glass-tint", `hsla(${hue}, 70%, 50%, 0.11)`);
+    } else {
+      root.setProperty("--bg", `hsl(${hue}, 26%, 9%)`);
+      root.setProperty("--surface", `hsl(${hue}, 24%, 13%)`);
+      root.setProperty("--surface-hover", `hsl(${hue}, 24%, 19%)`);
+      root.setProperty("--surface-input", `hsl(${hue}, 26%, 11%)`);
+      root.setProperty("--border", `hsl(${hue}, 22%, 24%)`);
+      root.setProperty("--glass-tint", `hsla(${hue}, 75%, 60%, 0.16)`);
+    }
+  }
+
   const I18N = {
     en: {
       new_tab: "New Tab",
@@ -869,36 +907,11 @@
         ramBadge.title = nextRamTitle;
       }
     } else if (msg.type === "set_accent_color") {
-      const root = document.documentElement.style;
-      if (msg.color && /^#[0-9a-fA-F]{6}$/.test(msg.color)) {
-        const r = parseInt(msg.color.slice(1, 3), 16) / 255;
-        const g = parseInt(msg.color.slice(3, 5), 16) / 255;
-        const b = parseInt(msg.color.slice(5, 7), 16) / 255;
-        const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
-        let h = 0;
-        if (d > 0) {
-          if (mx === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60;
-          else if (mx === g) h = ((b - r) / d + 2) * 60;
-          else h = ((r - g) / d + 4) * 60;
-        }
-        const isLight = document.documentElement.dataset.theme === "light";
-        root.setProperty("--accent", msg.color);
-        if (isLight) {
-          root.setProperty("--bg", `hsl(${h.toFixed(0)}, 26%, 96%)`);
-          root.setProperty("--surface", `hsl(${h.toFixed(0)}, 22%, 99%)`);
-          root.setProperty("--surface-2", `hsl(${h.toFixed(0)}, 24%, 92%)`);
-          root.setProperty("--border", `hsl(${h.toFixed(0)}, 18%, 84%)`);
-        } else {
-          root.setProperty("--bg", `hsl(${h.toFixed(0)}, 24%, 8%)`);
-          root.setProperty("--surface", `hsl(${h.toFixed(0)}, 22%, 12%)`);
-          root.setProperty("--surface-2", `hsl(${h.toFixed(0)}, 20%, 16%)`);
-          root.setProperty("--border", `hsl(${h.toFixed(0)}, 18%, 22%)`);
-        }
-      } else {
-        ["--accent", "--bg", "--surface", "--surface-2", "--border"].forEach((k) => root.removeProperty(k));
-      }
+      window.__siftAccentHex = msg.color && /^#[0-9a-fA-F]{6}$/.test(msg.color) ? msg.color : null;
+      applyFullWallpaperPalette(window.__siftAccentHex);
     } else if (msg.type === "set_theme" && msg.theme) {
       document.documentElement.dataset.theme = msg.theme;
+      if (window.__siftAccentHex) applyFullWallpaperPalette(window.__siftAccentHex);
     } else if (msg.type === "permission_prompt") {
       activePermId = msg.id;
       permText.textContent = t("perm_requests", {
@@ -1153,6 +1166,25 @@
       send({ type: "forward" });
     }
   });
+
+  const winMinBtn = document.getElementById("win-min");
+  const winMaxBtn = document.getElementById("win-max");
+  const winCloseBtn = document.getElementById("win-close");
+  if (winMinBtn) winMinBtn.addEventListener("click", () => send({ type: "win_minimize" }));
+  if (winMaxBtn) winMaxBtn.addEventListener("click", () => send({ type: "win_maximize" }));
+  if (winCloseBtn) winCloseBtn.addEventListener("click", () => send({ type: "win_close" }));
+  const tabStripEl = document.getElementById("tab-strip");
+  if (tabStripEl) {
+    tabStripEl.addEventListener("mousedown", (e) => {
+      if (e.button !== 0) return;
+      if (e.target.closest("button, input, .tab, .win-controls")) return;
+      send({ type: "win_drag" });
+    });
+    tabStripEl.addEventListener("dblclick", (e) => {
+      if (e.target.closest("button, input, .tab, .win-controls")) return;
+      send({ type: "win_maximize" });
+    });
+  }
 
   send({ type: "ready" });
 })();

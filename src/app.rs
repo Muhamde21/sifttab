@@ -36,6 +36,7 @@ const DEFAULT_HOME_URL: &str = "lite://newtab";
 #[derive(Debug)]
 #[cfg_attr(not(windows), allow(dead_code))]
 pub enum UserEvent {
+    Quit,
     UiMessage(UiToRust),
     PageMessage {
         tab_id: u32,
@@ -403,6 +404,7 @@ impl App {
             settings.theme != "light"
         };
         webview2_ext::set_window_background(&window, initial_dark);
+        webview2_ext::configure_frameless_window(&window);
         let chrome_view = WebViewBuilder::with_web_context(&mut web_context)
             .with_bounds(chrome_rect(logical.width))
             .with_background_color(webview2_ext::theme_background_rgba(initial_dark))
@@ -855,6 +857,11 @@ impl App {
                 }
                 if let Some(color) = &self.settings.accent_color {
                     if is_valid_hex_color(color) {
+                        webview2_ext::set_window_accent_tint(
+                            &self.window,
+                            Some(color.as_str()),
+                            self.dark_mode,
+                        );
                         if let Ok(payload) = serde_json::to_string(&RustToUi::SetAccentColor {
                             color: Some(color.clone()),
                         }) {
@@ -863,6 +870,8 @@ impl App {
                                 .evaluate_script(&format!("window.__onRustMessage({payload});"));
                         }
                     }
+                } else {
+                    webview2_ext::set_window_accent_tint(&self.window, None, self.dark_mode);
                 }
                 self.sync_ui();
             }
@@ -1345,6 +1354,19 @@ impl App {
                     self.window.set_fullscreen(None);
                 }
             }
+            UiToRust::WinMinimize => {
+                self.window.set_minimized(true);
+            }
+            UiToRust::WinMaximize => {
+                let next = !self.window.is_maximized();
+                self.window.set_maximized(next);
+            }
+            UiToRust::WinClose => {
+                let _ = self.proxy.send_event(UserEvent::Quit);
+            }
+            UiToRust::WinDrag => {
+                let _ = self.window.drag_window();
+            }
             UiToRust::ToggleZenMode => {
                 self.zen_mode = !self.zen_mode;
                 let _ = self.chrome_view.set_visible(!self.zen_mode);
@@ -1359,6 +1381,11 @@ impl App {
                     c.dark_mode = self.dark_mode;
                 }
                 webview2_ext::set_window_background(&self.window, self.dark_mode);
+                webview2_ext::set_window_accent_tint(
+                    &self.window,
+                    self.settings.accent_color.as_deref(),
+                    self.dark_mode,
+                );
                 webview2_ext::set_default_background(&self.chrome_view, self.dark_mode);
                 for t in &self.tab_manager.tabs {
                     if let Some(v) = &t.view {
@@ -2005,6 +2032,11 @@ impl App {
                             }
                         }
                         let clean_accent = accent.filter(|c| is_valid_hex_color(c));
+                        webview2_ext::set_window_accent_tint(
+                            &self.window,
+                            clean_accent.as_deref(),
+                            self.dark_mode,
+                        );
                         self.settings.accent_color = clean_accent.clone();
                         self.settings.save(&self.settings_path);
                         if let Ok(mut c) = self.lite_cache.write() {
@@ -2021,6 +2053,7 @@ impl App {
                     "reset" => {
                         let _ = std::fs::remove_file(&bg_path);
                         self.settings.accent_color = None;
+                        webview2_ext::set_window_accent_tint(&self.window, None, self.dark_mode);
                         self.settings.save(&self.settings_path);
                         if let Ok(mut c) = self.lite_cache.write() {
                             c.settings = self.settings.clone();
@@ -2351,6 +2384,11 @@ impl App {
                         c.dark_mode = self.dark_mode;
                     }
                     webview2_ext::set_window_background(&self.window, self.dark_mode);
+                webview2_ext::set_window_accent_tint(
+                    &self.window,
+                    self.settings.accent_color.as_deref(),
+                    self.dark_mode,
+                );
                     webview2_ext::set_default_background(&self.chrome_view, self.dark_mode);
                     for t in &self.tab_manager.tabs {
                         if let Some(v) = &t.view {
@@ -3713,6 +3751,7 @@ impl App {
     }
 
     pub fn resize(&self) {
+        webview2_ext::update_window_rounded_corners(&self.window);
         let logical = self
             .window
             .inner_size()

@@ -4,6 +4,9 @@
   --surface-hover: #e2e6ec;
   --surface-input: #f4f6f9;
   --border: #cfd5df;
+  --glass-hi: rgba(255, 255, 255, 0.82);
+  --glass-lo: rgba(15, 23, 42, 0.06);
+  --glass-tint: color-mix(in srgb, var(--accent) 10%, transparent);
   --fg: #181b20;
   --muted: #5a6270;
   --accent: #0f766e;
@@ -30,6 +33,9 @@
   --surface-hover: #2b2f38;
   --surface-input: #181a20;
   --border: #323743;
+  --glass-hi: rgba(255, 255, 255, 0.16);
+  --glass-lo: rgba(0, 0, 0, 0.28);
+  --glass-tint: color-mix(in srgb, var(--accent) 14%, transparent);
   --fg: #eef1f6;
   --muted: #9aa3b2;
   --accent: #2dd4bf;

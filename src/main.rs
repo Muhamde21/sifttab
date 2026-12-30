@@ -88,11 +88,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
 
-    let window = WindowBuilder::new()
+    let builder = WindowBuilder::new()
         .with_title("SiftTab")
+        .with_decorations(false)
         .with_inner_size(LogicalSize::new(1280.0, 820.0))
-        .with_min_inner_size(LogicalSize::new(520.0, 360.0))
-        .build(&event_loop)?;
+        .with_min_inner_size(LogicalSize::new(520.0, 360.0));
+    #[cfg(windows)]
+    let builder = {
+        use tao::platform::windows::WindowBuilderExtWindows;
+        builder.with_undecorated_shadow(false)
+    };
+    let window = builder.build(&event_loop)?;
 
     let mut app = match App::new(window, proxy) {
         Ok(a) => a,
@@ -237,6 +243,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         app.handle_update_status(format!("Update failed: {err}"), true);
                     }
                 },
+                UserEvent::Quit => {
+                    app.shutdown();
+                    *control_flow = ControlFlow::Exit;
+                }
             },
             _ => {}
         }

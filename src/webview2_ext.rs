@@ -290,6 +290,148 @@ pub fn set_window_background(window: &tao::window::Window, dark: bool) {
     }
 }
 
+/// Tints the native Windows 11 title bar (`DWMWA_CAPTION_COLOR`), outer window border
+/// (`DWMWA_BORDER_COLOR`), and background erase brush to harmonize the ENTIRE OS window
+/// frame with the user's wallpaper accent color (`#RRGGBB`). Zero extra crates/RAM.
+/// Enables native Windows 11 rounded corners on frameless windows without the Windows 10 white rim.
+pub fn configure_frameless_window(window: &tao::window::Window) {
+    use tao::platform::windows::WindowExtWindows;
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: *mut core::ffi::c_void,
+            dw_attribute: u32,
+            pv_attribute: *const core::ffi::c_void,
+            cb_attribute: u32,
+        ) -> i32;
+    }
+    let raw_hwnd = window.hwnd() as *mut core::ffi::c_void;
+    let corner_round: u32 = 2; // DWMWCP_ROUND
+    unsafe {
+        let _ = DwmSetWindowAttribute(raw_hwnd, 33, &corner_round as *const _ as *const _, 4);
+    }
+    update_window_rounded_corners(window);
+}
+
+/// Applies DPI-aware rounded corners to the frameless window using `SetWindowRgn`
+/// measured against the window's full bounding rect (`GetWindowRect`) so corners are
+/// cleanly rounded on both Windows 10 and Windows 11 with no white outer rim.
+/// Resets to square corners when maximized or fullscreen.
+pub fn update_window_rounded_corners(window: &tao::window::Window) {
+    use tao::platform::windows::WindowExtWindows;
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, SetWindowRgn, HGDIOBJ};
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+
+    let hwnd = HWND(window.hwnd() as *mut core::ffi::c_void);
+    if window.is_maximized() || window.fullscreen().is_some() {
+        unsafe {
+            let _ = SetWindowRgn(hwnd, None, true);
+        }
+        return;
+    }
+
+    let mut rect = RECT::default();
+    if unsafe { GetWindowRect(hwnd, &mut rect) }.is_err() {
+        return;
+    }
+    let w = rect.right - rect.left;
+    let h = rect.bottom - rect.top;
+    if w <= 0 || h <= 0 {
+        return;
+    }
+    let scale = window.scale_factor();
+    let diameter = ((20.0 * scale).round() as i32).clamp(12, 36);
+    // Inset 1px? No — use exact window bounds (with +1 on right/bottom per GDI exclusive edge rule).
+    let rgn = unsafe { CreateRoundRectRgn(0, 0, w + 1, h + 1, diameter, diameter) };
+    if !rgn.is_invalid() {
+        let res = unsafe { SetWindowRgn(hwnd, Some(rgn), true) };
+        if res == 0 {
+            unsafe {
+                let _ = DeleteObject(HGDIOBJ(rgn.0));
+            }
+        }
+    }
+}
+
+pub fn set_window_accent_tint(window: &tao::window::Window, hex: Option<&str>, dark: bool) {
+    use tao::platform::windows::WindowExtWindows;
+    use windows::Win32::Foundation::{COLORREF, HWND};
+    use windows::Win32::Graphics::Gdi::{
+        CreateSolidBrush, DeleteObject, InvalidateRect, HBRUSH, HGDIOBJ,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{SetClassLongPtrW, GCLP_HBRBACKGROUND};
+
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: *mut core::ffi::c_void,
+            dw_attribute: u32,
+            pv_attribute: *const core::ffi::c_void,
+            cb_attribute: u32,
+        ) -> i32;
+    }
+
+    let parse_hex = |s: &str| -> Option<(u8, u8, u8)> {
+        if s.len() != 7 || !s.starts_with('#') {
+            return None;
+        }
+        let r = u8::from_str_radix(&s[1..3], 16).ok()?;
+        let g = u8::from_str_radix(&s[3..5], 16).ok()?;
+        let b = u8::from_str_radix(&s[5..7], 16).ok()?;
+        Some((r, g, b))
+    };
+
+    let (base_r, base_g, base_b, _) = theme_background_rgba(dark);
+    let (cap_r, cap_g, cap_b, brd_r, brd_g, brd_b) = match hex.and_then(parse_hex) {
+        Some((ar, ag, ab)) => {
+            let mix = if dark { 0.24_f32 } else { 0.14_f32 };
+            let lerp = |a: u8, b: u8, t: f32| ((a as f32) * (1.0 - t) + (b as f32) * t).round() as u8;
+            (
+                lerp(base_r, ar, mix),
+                lerp(base_g, ag, mix),
+                lerp(base_b, ab, mix),
+                lerp(base_r, ar, 0.58),
+                lerp(base_g, ag, 0.58),
+                lerp(base_b, ab, 0.58),
+            )
+        }
+        None => (base_r, base_g, base_b, base_r, base_g, base_b),
+    };
+
+    let caption_colorref: u32 =
+        (cap_r as u32) | ((cap_g as u32) << 8) | ((cap_b as u32) << 16);
+    let border_colorref: u32 =
+        (brd_r as u32) | ((brd_g as u32) << 8) | ((brd_b as u32) << 16);
+    let text_colorref: u32 = if dark { 0x00F6_F1EE } else { 0x0020_1B18 };
+    let dark_flag: i32 = if dark { 1 } else { 0 };
+    let raw_hwnd = window.hwnd() as *mut core::ffi::c_void;
+    let hwnd = HWND(raw_hwnd);
+
+    unsafe {
+        // 20 = DWMWA_USE_IMMERSIVE_DARK_MODE, 33 = WINDOW_CORNER_PREFERENCE (2 = ROUND),
+        // 34 = BORDER_COLOR, 35 = CAPTION_COLOR, 36 = TEXT_COLOR
+        let corner_round: u32 = 2;
+        let _ = DwmSetWindowAttribute(raw_hwnd, 33, &corner_round as *const _ as *const _, 4);
+        let _ = DwmSetWindowAttribute(raw_hwnd, 20, &dark_flag as *const _ as *const _, 4);
+        let _ = DwmSetWindowAttribute(raw_hwnd, 35, &caption_colorref as *const _ as *const _, 4);
+        let _ = DwmSetWindowAttribute(raw_hwnd, 34, &border_colorref as *const _ as *const _, 4);
+        let _ = DwmSetWindowAttribute(raw_hwnd, 36, &text_colorref as *const _ as *const _, 4);
+
+        let brush: HBRUSH = CreateSolidBrush(COLORREF(caption_colorref));
+        if !brush.is_invalid() {
+            windows::Win32::Foundation::SetLastError(windows::Win32::Foundation::WIN32_ERROR(0));
+            let prev = SetClassLongPtrW(hwnd, GCLP_HBRBACKGROUND, brush.0 as isize);
+            if prev != 0 {
+                let _ = DeleteObject(HGDIOBJ(prev as *mut core::ffi::c_void));
+            } else if windows::Win32::Foundation::GetLastError().0 != 0 {
+                let _ = DeleteObject(HGDIOBJ(brush.0));
+            }
+            let _ = InvalidateRect(Some(hwnd), None, true);
+        }
+    }
+}
+
 /// Sets the WebView2 controller's default background color so uninitialized
 /// or loading views never flash pure `#FFFFFF` white.
 pub fn set_default_background(view: &WebView, dark: bool) {
@@ -966,6 +1108,136 @@ mod platform_linux {
     }
 
     pub fn set_window_background(_window: &tao::window::Window, _dark: bool) {}
+
+    pub fn configure_frameless_window(window: &tao::window::Window) {
+        update_window_rounded_corners(window);
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn update_window_rounded_corners(window: &tao::window::Window) {
+        use core::ffi::{c_int, c_ulong, c_void};
+        use tao::rwh_06::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
+
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        struct XRectangle {
+            x: i16,
+            y: i16,
+            width: u16,
+            height: u16,
+        }
+
+        #[link(name = "Xext")]
+        extern "C" {
+            fn XShapeCombineRectangles(
+                dpy: *mut c_void,
+                dest: c_ulong,
+                dest_kind: c_int,
+                x_off: c_int,
+                y_off: c_int,
+                rects: *const XRectangle,
+                n_rects: c_int,
+                op: c_int,
+                ordering: c_int,
+            );
+        }
+        #[link(name = "X11")]
+        extern "C" {
+            fn XFlush(dpy: *mut c_void) -> c_int;
+        }
+
+        let Ok(dh) = window.display_handle() else {
+            return;
+        };
+        let Ok(wh) = window.window_handle() else {
+            return;
+        };
+        let (RawDisplayHandle::Xlib(dpy_h), RawWindowHandle::Xlib(win_h)) =
+            (dh.as_raw(), wh.as_raw())
+        else {
+            return;
+        };
+        let Some(dpy) = dpy_h.display else {
+            return;
+        };
+
+        let size = window.inner_size();
+        if size.width == 0 || size.height == 0 {
+            return;
+        }
+        let w = size.width.min(u16::MAX as u32) as i32;
+        let h = size.height.min(u16::MAX as u32) as i32;
+
+        let mut rects: Vec<XRectangle> = Vec::new();
+        if window.is_maximized() || window.fullscreen().is_some() {
+            rects.push(XRectangle {
+                x: 0,
+                y: 0,
+                width: w as u16,
+                height: h as u16,
+            });
+        } else {
+            let scale = window.scale_factor();
+            let r = ((10.0 * scale).round() as i32).clamp(6, 18).min(w / 2).min(h / 2);
+            let rf = r as f64;
+            for row in 0..r {
+                let dy = rf - (row as f64 + 0.5);
+                let dx = (rf - (rf * rf - dy * dy).max(0.0).sqrt()).round() as i32;
+                let rw = (w - dx * 2).max(0) as u16;
+                if rw > 0 {
+                    rects.push(XRectangle {
+                        x: dx as i16,
+                        y: row as i16,
+                        width: rw,
+                        height: 1,
+                    });
+                }
+            }
+            if h > r * 2 {
+                rects.push(XRectangle {
+                    x: 0,
+                    y: r as i16,
+                    width: w as u16,
+                    height: (h - r * 2) as u16,
+                });
+            }
+            for i in 0..r {
+                let row = h - r + i;
+                let dy = i as f64 + 0.5;
+                let dx = (rf - (rf * rf - dy * dy).max(0.0).sqrt()).round() as i32;
+                let rw = (w - dx * 2).max(0) as u16;
+                if rw > 0 {
+                    rects.push(XRectangle {
+                        x: dx as i16,
+                        y: row as i16,
+                        width: rw,
+                        height: 1,
+                    });
+                }
+            }
+        }
+
+        // ShapeBounding = 0, ShapeSet = 0, YXBanded = 3
+        unsafe {
+            XShapeCombineRectangles(
+                dpy.as_ptr(),
+                win_h.window,
+                0,
+                0,
+                0,
+                rects.as_ptr(),
+                rects.len() as c_int,
+                0,
+                3,
+            );
+            let _ = XFlush(dpy.as_ptr());
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub fn update_window_rounded_corners(_window: &tao::window::Window) {}
+
+    pub fn set_window_accent_tint(_window: &tao::window::Window, _hex: Option<&str>, _dark: bool) {}
 
     pub fn set_default_background(_view: &WebView, _dark: bool) {}
 

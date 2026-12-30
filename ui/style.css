@@ -21,15 +21,50 @@ html, body {
   width: 100%;
   height: auto;
   min-height: 82px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--bg) 90%, var(--accent) 8%), var(--bg));
 }
 
 .tab-strip {
   display: flex;
   align-items: flex-end;
   height: 38px;
-  padding: var(--sp-1) var(--sp-2) 0 var(--sp-2);
+  padding: var(--sp-1) 0 0 var(--sp-2);
   gap: var(--sp-1);
-  background: var(--bg);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--bg) 82%, var(--accent) 12%), color-mix(in srgb, var(--bg) 92%, transparent));
+  backdrop-filter: blur(18px) saturate(160%);
+}
+
+.win-controls {
+  display: flex;
+  align-items: stretch;
+  align-self: stretch;
+  margin-inline-start: auto;
+  margin-top: -4px;
+  flex-shrink: 0;
+}
+
+.win-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  border: none;
+  background: transparent;
+  color: var(--fg);
+  opacity: 0.78;
+  cursor: pointer;
+  transition: background-color 120ms ease, opacity 120ms ease, color 120ms ease;
+}
+
+.win-btn:hover {
+  background: color-mix(in srgb, var(--surface-hover) 72%, var(--glass-hi));
+  opacity: 1;
+}
+
+.win-btn.win-close:hover {
+  background: #e81123;
+  color: #ffffff;
+  opacity: 1;
 }
 
 .brand-mark {
@@ -64,23 +99,26 @@ html, body {
   padding: 0 var(--sp-1);
   border: 1px solid transparent;
   border-bottom: 2px solid transparent;
-  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  border-radius: 10px 10px 0 0;
   color: var(--muted);
   cursor: pointer;
-  transition: background-color var(--hover-ms) ease, color var(--hover-ms) ease;
+  transition: background-color var(--hover-ms) ease, color var(--hover-ms) ease, border-color var(--hover-ms) ease, box-shadow var(--hover-ms) ease;
 }
 
 .tab:hover {
-  background: var(--surface-hover);
+  background: color-mix(in srgb, var(--surface-hover) 72%, transparent);
   color: var(--fg);
+  box-shadow: inset 0 1px 0 var(--glass-hi);
 }
 
 .tab.active {
-  background: var(--surface);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 88%, var(--accent) 8%), color-mix(in srgb, var(--surface) 94%, transparent));
+  backdrop-filter: blur(16px) saturate(150%);
   color: var(--fg);
   font-weight: 500;
-  border-color: var(--border);
+  border-color: color-mix(in srgb, var(--border) 82%, var(--glass-hi));
   border-bottom: 2px solid var(--accent);
+  box-shadow: inset 0 1px 0 var(--glass-hi), 0 -2px 10px var(--glass-lo);
 }
 
 .tab.suspended {
@@ -203,8 +241,10 @@ html, body {
   height: 44px;
   padding: 0 var(--sp-2);
   gap: var(--sp-2);
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 86%, var(--accent) 7%), color-mix(in srgb, var(--surface) 92%, var(--bg)));
+  backdrop-filter: blur(18px) saturate(155%);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
+  box-shadow: inset 0 1px 0 var(--glass-hi), 0 4px 16px var(--glass-lo);
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -221,16 +261,19 @@ html, body {
   flex: 1 1 auto;
   min-width: 140px;
   gap: var(--sp-1);
-  padding: 0 var(--sp-2);
+  padding: 0 10px;
   height: 30px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface-input);
+  border: 1px solid color-mix(in srgb, var(--border) 78%, var(--glass-hi));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface-input) 78%, transparent);
+  box-shadow: inset 0 1px 0 var(--glass-hi), inset 0 -1px 0 var(--glass-lo);
+  transition: border-color var(--hover-ms) ease, background-color var(--hover-ms) ease, box-shadow var(--hover-ms) ease;
 }
 
 .address-form:focus-within {
-  background: var(--surface);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
   border-color: var(--accent);
+  box-shadow: inset 0 1px 0 var(--glass-hi), 0 0 0 2px color-mix(in srgb, var(--accent) 24%, transparent);
 }
 
 .sec-icon {
@@ -289,10 +332,11 @@ html, body {
   align-items: center;
   gap: var(--sp-1);
   height: 24px;
-  padding: 0 var(--sp-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface-input);
+  padding: 0 9px;
+  border: 1px solid color-mix(in srgb, var(--border) 78%, var(--glass-hi));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface-input) 76%, var(--glass-tint));
+  box-shadow: inset 0 1px 0 var(--glass-hi);
   color: var(--muted);
   font-family: var(--font-sans);
   font-size: 11px;
@@ -326,9 +370,11 @@ html, body {
   top: 78px;
   inset-inline-start: 108px;
   inset-inline-end: 200px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  backdrop-filter: blur(20px) saturate(160%);
+  border: 1px solid color-mix(in srgb, var(--border) 78%, var(--glass-hi));
+  border-radius: 12px;
+  box-shadow: inset 0 1px 0 var(--glass-hi), 0 16px 36px var(--glass-lo);
   z-index: 99;
   max-height: 200px;
   overflow-y: auto;

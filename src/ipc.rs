@@ -54,6 +54,10 @@ pub enum UiToRust {
     FindInPage { query: String },
     Zoom { delta: f64, reset: bool },
     AddressQuery { query: String },
+    WinMinimize,
+    WinMaximize,
+    WinClose,
+    WinDrag,
 }
 
 /// Messages sent from content pages (initialization script) to Rust.
