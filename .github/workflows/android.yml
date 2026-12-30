@@ -43,4 +43,11 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${GITHUB_REF_NAME}" "SiftTab-Android-${GITHUB_REF_NAME}.apk" --clobber
+        run: |
+          APK="SiftTab-Android-${GITHUB_REF_NAME}.apk"
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" "$APK" --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" "$APK" --title "SiftTab ${GITHUB_REF_NAME}" --generate-notes \
+              || gh release upload "${GITHUB_REF_NAME}" "$APK" --clobber
+          fi
