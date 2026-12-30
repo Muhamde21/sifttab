@@ -304,6 +304,7 @@
       .hero { padding: 26px 16px 20px; }
     }
     .chip {
+      position: relative;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -318,6 +319,43 @@
       font-weight: 500;
       transition: border-color 140ms ease, transform 140ms ease;
     }
+    .chip-del {
+      position: absolute;
+      top: -6px;
+      right: -6px;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--fg);
+      font-size: 11px;
+      line-height: 1;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+    }
+    .chip-add {
+      border-style: dashed;
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .links-bar {
+      margin-top: 8px;
+      display: flex;
+      gap: 10px;
+      justify-content: center;
+      font-size: 11px;
+    }
+    .links-bar button {
+      background: transparent;
+      border: none;
+      color: var(--muted);
+      cursor: pointer;
+      font-size: 11px;
+      padding: 2px 6px;
+    }
+    .links-bar button:hover { color: var(--fg); text-decoration: underline; }
     .chip:hover {
       border-color: var(--accent);
       transform: translateY(-1px);
@@ -435,16 +473,11 @@
       <button type="submit">Go</button>
     </form>
 
-    <nav class="quick-grid" aria-label="Quick links">
-      <a class="chip" href="https://github.com">GitHub</a>
-      <a class="chip" href="https://www.wikipedia.org">Wikipedia</a>
-      <a class="chip" href="https://www.youtube.com">YouTube</a>
-      <a class="chip" href="https://duckduckgo.com">DuckDuckGo</a>
-      <a class="chip" href="lite://workspaces">Workspaces</a>
-      <a class="chip" href="lite://downloads">Downloads</a>
-      <a class="chip" href="lite://reading-list">Reading List</a>
-      <a class="chip" href="lite://settings">Settings</a>
-    </nav>
+    <nav class="quick-grid" id="quick-grid" aria-label="Quick links"></nav>
+    <div class="links-bar">
+      <button type="button" id="edit-links-btn">Edit Links</button>
+      <button type="button" id="reset-links-btn" hidden>Reset Links</button>
+    </div>
 
     <div class="shortcuts">
       <span><kbd>Ctrl+T</kbd> New Tab</span>
@@ -618,6 +651,115 @@
           }
         });
       }
+
+      // Editable Quick Links (localStorage, strict scheme check, zero innerHTML)
+      var DEFAULT_LINKS = [
+        { name: "GitHub", url: "https://github.com" },
+        { name: "Wikipedia", url: "https://www.wikipedia.org" },
+        { name: "YouTube", url: "https://www.youtube.com" },
+        { name: "DuckDuckGo", url: "https://duckduckgo.com" },
+        { name: "Workspaces", url: "lite://workspaces" },
+        { name: "Downloads", url: "lite://downloads" },
+        { name: "Reading List", url: "lite://reading-list" },
+        { name: "Settings", url: "lite://settings" }
+      ];
+      var LINKS_KEY = "sift_quick_links";
+      var editMode = false;
+      var quickGrid = document.getElementById("quick-grid");
+      var editBtn = document.getElementById("edit-links-btn");
+      var resetLinksBtn = document.getElementById("reset-links-btn");
+
+      function safeLinkUrl(raw) {
+        var u = String(raw || "").trim();
+        if (!u) return null;
+        if (!/^(https?|lite):\/\//i.test(u)) {
+          if (u.indexOf(" ") === -1 && u.indexOf(".") !== -1) u = "https://" + u;
+          else return null;
+        }
+        return /^(https?|lite):\/\//i.test(u) ? u : null;
+      }
+      function loadLinks() {
+        try {
+          var parsed = JSON.parse(localStorage.getItem(LINKS_KEY) || "null");
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            var clean = parsed.filter(function (x) { return x && x.name && safeLinkUrl(x.url); }).slice(0, 12);
+            if (clean.length > 0) return clean;
+          }
+        } catch (_) {}
+        return DEFAULT_LINKS.slice();
+      }
+      function saveLinks(arr) {
+        try { localStorage.setItem(LINKS_KEY, JSON.stringify(arr.slice(0, 12))); } catch (_) {}
+      }
+      var links = loadLinks();
+      function renderLinks() {
+        if (!quickGrid) return;
+        quickGrid.textContent = "";
+        links.forEach(function (item, idx) {
+          var a = document.createElement("a");
+          a.className = "chip";
+          a.textContent = item.name;
+          a.href = safeLinkUrl(item.url) || "https://duckduckgo.com";
+          if (editMode) {
+            a.addEventListener("click", function (e) {
+              e.preventDefault();
+              var n = prompt("Link name:", item.name);
+              if (n === null) return;
+              var u = prompt("URL (https://... or lite://...):", item.url);
+              if (u === null) return;
+              var valid = safeLinkUrl(u);
+              if (!n.trim() || !valid) return;
+              links[idx] = { name: n.trim().slice(0, 24), url: valid };
+              saveLinks(links);
+              renderLinks();
+            });
+            var del = document.createElement("button");
+            del.type = "button";
+            del.className = "chip-del";
+            del.textContent = "×";
+            del.title = "Remove";
+            del.addEventListener("click", function (e) {
+              e.preventDefault();
+              e.stopPropagation();
+              links.splice(idx, 1);
+              saveLinks(links);
+              renderLinks();
+            });
+            a.appendChild(del);
+          }
+          quickGrid.appendChild(a);
+        });
+        if (editMode && links.length < 12) {
+          var add = document.createElement("button");
+          add.type = "button";
+          add.className = "chip chip-add";
+          add.textContent = "+ Add";
+          add.addEventListener("click", function () {
+            var n = prompt("Link name:");
+            if (!n || !n.trim()) return;
+            var u = prompt("URL (https://... or lite://...):");
+            var valid = safeLinkUrl(u);
+            if (!valid) return;
+            links.push({ name: n.trim().slice(0, 24), url: valid });
+            saveLinks(links);
+            renderLinks();
+          });
+          quickGrid.appendChild(add);
+        }
+        if (editBtn) editBtn.textContent = editMode ? "Done" : "Edit Links";
+        if (resetLinksBtn) resetLinksBtn.hidden = !editMode;
+      }
+      if (editBtn) {
+        editBtn.addEventListener("click", function () { editMode = !editMode; renderLinks(); });
+      }
+      if (resetLinksBtn) {
+        resetLinksBtn.addEventListener("click", function () {
+          links = DEFAULT_LINKS.slice();
+          try { localStorage.removeItem(LINKS_KEY); } catch (_) {}
+          renderLinks();
+        });
+      }
+      renderLinks();
     })();
   </script>
 </body>
