@@ -164,12 +164,17 @@ pub fn render_reader_html(encoded_url: &str, ar: bool) -> String {
         "Open any article and use lite://reader to read distraction-free with minimal script and memory overhead.",
         "افتح أي مقال واستخدم lite://reader للقراءة بدون تشتيت وبأقل استهلاك للذاكرة.",
     );
+    let target_html = if crate::ipc::is_allowed_external_new_tab(encoded_url) {
+        format!("<a href='{clean}'>{clean}</a>")
+    } else {
+        format!("<span>{clean}</span>")
+    };
     format!(
         "<!DOCTYPE html><html {lang_dir}><head><meta charset='utf-8'><title>{title} — SiftTab</title>\
         <style>body{{font-family:Georgia,system-ui,serif;padding:36px 24px;background:#181a1f;color:#e6e8ec;max-width:680px;margin:auto;line-height:1.75;}}\
         a{{color:#12a594;}}</style></head>\
         <body><h2>{title}</h2>\
-        <p style='color:#9aa0ab;'>{target}: <a href='{clean}'>{clean}</a></p>\
+        <p style='color:#9aa0ab;'>{target}: {target_html}</p>\
         <p>{desc}</p></body></html>"
     )
 }
@@ -1069,5 +1074,15 @@ mod security_tests {
         let html3 = render_error_html(ok_url, "timeout", false);
         assert!(html3.contains("Try again"));
         assert!(html3.contains("https://example.com/path?a=1&amp;b=2"));
+    }
+
+    #[test]
+    fn reader_page_blocks_dangerous_href_schemes() {
+        let js_html = render_reader_html("javascript:alert(1)", false);
+        assert!(!js_html.contains("href='javascript:"));
+        assert!(js_html.contains("<span>javascript:alert(1)</span>"));
+
+        let ok_html = render_reader_html("https://example.com/article", false);
+        assert!(ok_html.contains("<a href='https://example.com/article'>"));
     }
 }

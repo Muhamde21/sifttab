@@ -345,6 +345,49 @@ pub fn is_trusted_shortcut_source(sender_uri: &str, tab_url: &str) -> bool {
     !page.is_empty() && is_lite_page_origin(sender_uri, page)
 }
 
+/// Extracts the internal page route name from `lite://<page>...` or wry's Windows mapping
+/// `http(s)://lite.<page>/...`. Returns `None` for ordinary external URLs.
+pub fn extract_lite_page_route(uri: &str) -> Option<&str> {
+    let trimmed = uri.trim();
+    let rest = trimmed
+        .strip_prefix("lite://")
+        .or_else(|| trimmed.strip_prefix("http://lite."))
+        .or_else(|| trimmed.strip_prefix("https://lite."))?;
+    let page = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if page.is_empty() {
+        None
+    } else {
+        Some(page)
+    }
+}
+
+/// Returns `true` only for known built-in `lite://` internal pages (never external `lite.*` domains).
+pub fn is_known_lite_origin(uri: &str) -> bool {
+    let Some(page) = extract_lite_page_route(uri) else {
+        return false;
+    };
+    matches!(
+        page.to_ascii_lowercase().as_str(),
+        "newtab"
+            | "newtab-bg.jpg"
+            | "error"
+            | "downloads"
+            | "history"
+            | "bookmarks"
+            | "settings"
+            | "diagnostics"
+            | "about"
+            | "stats"
+            | "workspaces"
+            | "extensions"
+            | "reading-list"
+            | "permissions"
+            | "passwords"
+            | "whats-new"
+            | "reader"
+    )
+}
+
 /// Validates top-level navigation targets inside WebView2.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn is_safe_navigation_url(url: &str) -> bool {
@@ -698,5 +741,19 @@ mod tests {
         }
         assert!(is_homograph_spoof("https://www.gооgle.com/login"));
         assert!(!is_homograph_spoof("https://example.com/search?q=привет"));
+    }
+
+    #[test]
+    fn lite_route_rejects_external_lite_subdomains() {
+        assert!(is_known_lite_origin("lite://newtab"));
+        assert!(is_known_lite_origin("http://lite.settings/"));
+        assert!(is_known_lite_origin("https://lite.reader/?url=https://example.com/error"));
+        assert_eq!(
+            extract_lite_page_route("lite://reader?url=https://example.com/error"),
+            Some("reader")
+        );
+        assert!(!is_known_lite_origin("https://lite.evil-ads.com/"));
+        assert!(!is_known_lite_origin("http://lite.popunder.net/redirect"));
+        assert!(!is_known_lite_origin("https://lite.settings.attacker.com/"));
     }
 }

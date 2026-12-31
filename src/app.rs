@@ -654,7 +654,8 @@ impl App {
         let view = builder
             .with_navigation_handler(move |uri| {
                 // Cross-platform scheme guard (protects Linux WebKitGTK as well as Windows).
-                if uri.starts_with("lite://") || uri.starts_with("http://lite.") || uri.starts_with("https://lite.") {
+                // Only known internal lite:// pages bypass the external URL / adblock checks.
+                if crate::ipc::is_known_lite_origin(&uri) {
                     return true;
                 }
                 if !crate::ipc::is_safe_navigation_url(&uri) {
@@ -670,7 +671,10 @@ impl App {
             })
             .with_custom_protocol("lite".into(), move |_webview_id, req| {
                 let uri = req.uri().to_string();
-                if uri.contains("newtab-bg.jpg") {
+                let route = crate::ipc::extract_lite_page_route(&uri)
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if route == "newtab-bg.jpg" || uri.ends_with("/newtab-bg.jpg") {
                     let bg_path = resolve_data_root().join("newtab_bg.jpg");
                     if let Ok(bytes) = std::fs::read(&bg_path) {
                         return Response::builder()
@@ -685,74 +689,75 @@ impl App {
                 }
                 let body = if let Ok(c) = lite_cache.read() {
                     let ar = c.settings.ui_lang == "ar";
-                    if uri.contains("error") {
-                        let (target_url, reason) = crate::ipc::parse_error_page_query(&uri);
-                        pages::render_error_html(&target_url, &reason, ar).into_bytes()
-                    } else if uri.contains("newtab") {
-                        if c.dark_mode {
-                            c.newtab_dark.clone()
-                        } else {
-                            c.newtab_light.clone()
+                    match route.as_str() {
+                        "error" => {
+                            let (target_url, reason) = crate::ipc::parse_error_page_query(&uri);
+                            pages::render_error_html(&target_url, &reason, ar).into_bytes()
                         }
-                    } else if uri.contains("downloads") {
-                        if c.dark_mode {
-                            c.downloads_dark.clone()
-                        } else {
-                            c.downloads_light.clone()
+                        "newtab" => {
+                            if c.dark_mode {
+                                c.newtab_dark.clone()
+                            } else {
+                                c.newtab_light.clone()
+                            }
                         }
-                    } else if uri.contains("history") {
-                        pages::render_history_html(&c.history, ar).into_bytes()
-                    } else if uri.contains("bookmarks") {
-                        pages::render_bookmarks_html(&c.bookmarks, ar).into_bytes()
-                    } else if uri.contains("settings") {
-                        pages::render_settings_html(&c.settings, c.last_pws, c.open_tabs)
-                            .into_bytes()
-                    } else if uri.contains("diagnostics") {
-                        pages::render_diagnostics_html(
+                        "downloads" => {
+                            if c.dark_mode {
+                                c.downloads_dark.clone()
+                            } else {
+                                c.downloads_light.clone()
+                            }
+                        }
+                        "history" => pages::render_history_html(&c.history, ar).into_bytes(),
+                        "bookmarks" => pages::render_bookmarks_html(&c.bookmarks, ar).into_bytes(),
+                        "settings" => {
+                            pages::render_settings_html(&c.settings, c.last_pws, c.open_tabs)
+                                .into_bytes()
+                        }
+                        "diagnostics" => pages::render_diagnostics_html(
                             &c.runtime_ver,
                             c.open_tabs,
                             c.last_pws,
                             &c.flags_snapshot,
                             ar,
                         )
-                        .into_bytes()
-                    } else if uri.contains("about") {
-                        pages::render_about_html(ar).into_bytes()
-                    } else if uri.contains("stats") {
-                        pages::render_stats_html(c.open_tabs, c.last_pws, &c.settings).into_bytes()
-                    } else if uri.contains("workspaces") {
-                        pages::render_workspaces_html(
+                        .into_bytes(),
+                        "about" => pages::render_about_html(ar).into_bytes(),
+                        "stats" => {
+                            pages::render_stats_html(c.open_tabs, c.last_pws, &c.settings)
+                                .into_bytes()
+                        }
+                        "workspaces" => pages::render_workspaces_html(
                             &resolve_data_root().join("workspaces.json"),
                             ar,
                         )
-                        .into_bytes()
-                    } else if uri.contains("extensions") {
-                        pages::render_extensions_html(
+                        .into_bytes(),
+                        "extensions" => pages::render_extensions_html(
                             c.settings.extensions_enabled,
                             &resolve_extensions_dir(),
                             ar,
                         )
-                        .into_bytes()
-                    } else if uri.contains("reading-list") {
-                        pages::render_reading_list_html(
+                        .into_bytes(),
+                        "reading-list" => pages::render_reading_list_html(
                             &resolve_data_root().join("reading_list.json"),
                             ar,
                         )
-                        .into_bytes()
-                    } else if uri.contains("permissions") {
-                        pages::render_permissions_html(&c.settings.site_permissions, ar)
-                            .into_bytes()
-                    } else if uri.contains("passwords") {
-                        let vault_path = resolve_data_root().join("vault.enc.json");
-                        let blob = std::fs::read_to_string(vault_path).unwrap_or_default();
-                        pages::render_passwords_html(&blob, ar).into_bytes()
-                    } else if uri.contains("whats-new") {
-                        pages::render_whats_new_html(ar).into_bytes()
-                    } else if uri.contains("reader") {
-                        let target = uri.split("?url=").nth(1).unwrap_or("");
-                        pages::render_reader_html(target, ar).into_bytes()
-                    } else {
-                        b"<h1>SiftTab</h1><p>Unknown internal page.</p>".to_vec()
+                        .into_bytes(),
+                        "permissions" => {
+                            pages::render_permissions_html(&c.settings.site_permissions, ar)
+                                .into_bytes()
+                        }
+                        "passwords" => {
+                            let vault_path = resolve_data_root().join("vault.enc.json");
+                            let blob = std::fs::read_to_string(vault_path).unwrap_or_default();
+                            pages::render_passwords_html(&blob, ar).into_bytes()
+                        }
+                        "whats-new" => pages::render_whats_new_html(ar).into_bytes(),
+                        "reader" => {
+                            let target = uri.split("?url=").nth(1).unwrap_or("");
+                            pages::render_reader_html(target, ar).into_bytes()
+                        }
+                        _ => b"<h1>SiftTab</h1><p>Unknown internal page.</p>".to_vec(),
                     }
                 } else {
                     b"<h1>SiftTab</h1><p>Unavailable.</p>".to_vec()
@@ -3423,7 +3428,15 @@ impl App {
                             .map(|n| n.to_string_lossy().to_string())
                             .unwrap_or_else(|| String::from("extension"));
                         let safe_name = crate::downloader::state::sanitize_filename(&raw_name);
+                        if safe_name.is_empty() || safe_name == "." || safe_name == ".." {
+                            log::warn!("Rejected invalid extension import name: {raw_name}");
+                            return;
+                        }
                         let dst = ext_root.join(safe_name);
+                        if dst == ext_root || !dst.starts_with(&ext_root) {
+                            log::warn!("Rejected unsafe extension import destination: {}", dst.display());
+                            return;
+                        }
                         if let Err(err) = copy_dir_recursive(&src, &dst) {
                             log::warn!("Failed to import extension from {}: {err}", src.display());
                         }
@@ -4058,8 +4071,11 @@ fn duplicate_url_key(url: &str) -> String {
 }
 
 fn is_page_meta_url_trusted(sender_uri: &str, reported_url: &str) -> bool {
+    if sender_uri.eq_ignore_ascii_case("about:blank") {
+        return reported_url.eq_ignore_ascii_case("about:blank");
+    }
     let Some((sender_scheme, sender_host)) = extract_origin_parts(sender_uri) else {
-        return true;
+        return false;
     };
     let Some((reported_scheme, reported_host)) = extract_origin_parts(reported_url) else {
         return false;
