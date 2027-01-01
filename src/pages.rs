@@ -732,7 +732,7 @@ pub fn render_passwords_html(vault_json: &str, ar: bool) -> String {
     let import_btn = tr(ar, "Import Backup", "استيراد نسخة");
     let search_ph = tr(ar, "Search entries...", "بحث في الإدخالات...");
     format!(
-        r#"<!DOCTYPE html><html {lang_dir}><head><meta charset='utf-8'><title>{title} — SiftTab</title>
+        r#"<!DOCTYPE html><html {lang_dir}><head><meta charset='utf-8'><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; img-src 'none'; form-action 'none'; base-uri 'none';"><title>{title} — SiftTab</title>
 <style>
 body{{font-family:system-ui,'Segoe UI',sans-serif;padding:24px;background:#14161a;color:#f2f4f8;max-width:760px;margin:auto;color-scheme:dark;}}
 .card{{background:#1e2024;border:1px solid #30343c;padding:16px 18px;border-radius:10px;margin-bottom:14px;}}
@@ -793,7 +793,13 @@ a{{color:#12a594;text-decoration:none;}} small{{color:#9aa0ab;}}
 <p><a href='lite://settings'>&larr; {}</a></p>
 <script>
 const INITIAL_BLOB = {safe_vault_js};
-let vaultKey = null, vaultSalt = null, vaultItems = [], editIdx = -1;
+let vaultKey = null, vaultSalt = null, vaultItems = [], editIdx = -1, lockTimer = 0, clipTimer = 0;
+let vaultIters = 200000;
+function resetLockTimer() {{
+  if (lockTimer) clearTimeout(lockTimer);
+  if (vaultKey) lockTimer = setTimeout(lockVault, 5 * 60 * 1000);
+}}
+['click','keydown','input'].forEach(ev => document.addEventListener(ev, resetLockTimer, {{passive:true}}));
 
 function randIndex(max) {{
   const buf = new Uint32Array(1);
@@ -826,34 +832,60 @@ function genPwd() {{
   document.getElementById('entropy').textContent = bits + ' bits';
 }}
 function copyText(txt) {{
-  if (txt && navigator.clipboard) navigator.clipboard.writeText(txt).catch(()=>{{}});
+  if (!txt || !navigator.clipboard) return;
+  navigator.clipboard.writeText(txt).then(() => {{
+    if (clipTimer) clearTimeout(clipTimer);
+    clipTimer = setTimeout(() => {{
+      navigator.clipboard.readText().then(cur => {{
+        if (cur === txt) navigator.clipboard.writeText('').catch(()=>{{}});
+      }}).catch(()=>{{}});
+    }}, 30000);
+  }}).catch(()=>{{}});
 }}
-function b64(bytes) {{ return btoa(String.fromCharCode(...new Uint8Array(bytes))); }}
+function b64(bytes) {{
+  const arr = new Uint8Array(bytes);
+  let bin = '';
+  for (let i = 0; i < arr.length; i += 0x4000) {{
+    bin += String.fromCharCode.apply(null, arr.subarray(i, i + 0x4000));
+  }}
+  return btoa(bin);
+}}
 function unb64(str) {{ return Uint8Array.from(atob(str), c => c.charCodeAt(0)); }}
-async function deriveKey(pass, salt) {{
+async function deriveKey(pass, salt, iters) {{
+  const kdfIters = (typeof iters === 'number' && iters >= 100000 && iters <= 2000000) ? iters : 200000;
   const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveKey']);
-  return crypto.subtle.deriveKey({{name:'PBKDF2',salt,iterations:200000,hash:'SHA-256'}}, base, {{name:'AES-GCM',length:256}}, false, ['encrypt','decrypt']);
+  return crypto.subtle.deriveKey({{name:'PBKDF2',salt,iterations:kdfIters,hash:'SHA-256'}}, base, {{name:'AES-GCM',length:256}}, false, ['encrypt','decrypt']);
 }}
 async function unlockVault() {{
   const pass = document.getElementById('master').value;
   const msg = document.getElementById('vault-msg');
-  if (!pass || pass.length < 6) {{ msg.textContent = 'Use a master passphrase of at least 6 characters.'; return; }}
+  const isNew = !(INITIAL_BLOB && INITIAL_BLOB.trim());
+  const minLen = isNew ? 10 : 6;
+  if (!pass || pass.length < minLen) {{
+    msg.textContent = isNew
+      ? 'Use a master passphrase of at least 10 characters for a new vault.'
+      : 'Use a master passphrase of at least 6 characters.';
+    return;
+  }}
   try {{
-    if (INITIAL_BLOB && INITIAL_BLOB.trim()) {{
+    if (!isNew) {{
       const blob = JSON.parse(INITIAL_BLOB);
       vaultSalt = unb64(blob.salt);
-      vaultKey = await deriveKey(pass, vaultSalt);
+      vaultIters = (typeof blob.iters === 'number' && blob.iters >= 100000 && blob.iters <= 2000000) ? blob.iters : 200000;
+      vaultKey = await deriveKey(pass, vaultSalt, vaultIters);
       const plain = await crypto.subtle.decrypt({{name:'AES-GCM',iv:unb64(blob.iv)}}, vaultKey, unb64(blob.ct));
       vaultItems = JSON.parse(new TextDecoder().decode(plain));
     }} else {{
       vaultSalt = crypto.getRandomValues(new Uint8Array(16));
-      vaultKey = await deriveKey(pass, vaultSalt);
+      vaultIters = 200000;
+      vaultKey = await deriveKey(pass, vaultSalt, vaultIters);
       vaultItems = [];
       await persistVault();
     }}
     document.getElementById('vault-body').hidden = false;
     document.getElementById('lock-btn').hidden = false;
     document.getElementById('master').value = '';
+    resetLockTimer();
     msg.textContent = 'Unlocked (' + vaultItems.length + ' entries)';
     renderEntries();
   }} catch (e) {{
@@ -861,6 +893,7 @@ async function unlockVault() {{
   }}
 }}
 function lockVault() {{
+  if (lockTimer) {{ clearTimeout(lockTimer); lockTimer = 0; }}
   vaultKey = null;
   vaultSalt = null;
   vaultItems = [];
@@ -886,7 +919,7 @@ async function persistVault() {{
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const data = new TextEncoder().encode(JSON.stringify(vaultItems));
   const ct = await crypto.subtle.encrypt({{name:'AES-GCM',iv}}, vaultKey, data);
-  const blob = JSON.stringify({{v:1,kdf:'PBKDF2-SHA256',iters:200000,enc:'AES-256-GCM',salt:b64(vaultSalt),iv:b64(iv),ct:b64(ct)}});
+  const blob = JSON.stringify({{v:1,kdf:'PBKDF2-SHA256',iters:vaultIters,enc:'AES-256-GCM',salt:b64(vaultSalt),iv:b64(iv),ct:b64(ct)}});
   window.ipc.postMessage(JSON.stringify({{type:'password_vault_command',action:'save',payload:blob}}));
 }}
 async function addEntry() {{
@@ -1055,6 +1088,9 @@ mod security_tests {
         assert!(!pwd_html_en.contains("</script><img"));
         assert!(pwd_html_en.contains("<\\/script>"));
         assert!(pwd_html_en.contains("Password Generator"));
+        assert!(pwd_html_en.contains("Content-Security-Policy"));
+        assert!(pwd_html_en.contains("connect-src 'none'"));
+        assert!(pwd_html_en.contains("resetLockTimer"));
         let pwd_html_ar = render_passwords_html("", true);
         assert!(pwd_html_ar.contains("dir='rtl'"));
         assert!(pwd_html_ar.contains("مولّد كلمات المرور"));

@@ -324,6 +324,46 @@ fun BrowserApp(vm: BrowserViewModel) {
         }
       }
 
+      // Download Confirmation Dialog (File Name + Source Site)
+      state.pendingDownload?.let { dl ->
+        AlertDialog(
+          onDismissRequest = { vm.resolvePendingDownload(false) },
+          title = {
+            Text(if (ar) "تأكيد التنزيل" else "Download file?", fontWeight = FontWeight.Bold)
+          },
+          text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              Text(
+                dl.fileName,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+              )
+              Text(
+                dl.site,
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          },
+          confirmButton = {
+            Button(
+              onClick = { vm.resolvePendingDownload(true) },
+              colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+            ) {
+              Text(if (ar) "تنزيل" else "Download")
+            }
+          },
+          dismissButton = {
+            OutlinedButton(onClick = { vm.resolvePendingDownload(false) }) {
+              Text(if (ar) "إلغاء" else "Cancel")
+            }
+          },
+        )
+      }
+
       // Site Permission Prompt Bar
       state.pendingPermission?.let { perm ->
         Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
@@ -663,23 +703,35 @@ private fun TabWebViewHost(
             return@setDownloadListener
           }
           val fileName = URLUtil.guessFileName(dlUrl, contentDisposition, mimeType)
-          val dangerous = Regex("\\.(exe|bat|cmd|scr|apk|js|vbs|ps1)$", RegexOption.IGNORE_CASE).containsMatchIn(fileName)
-          if (dangerous) {
-            vm.showToast(vm.tr("Warning: executable download ($fileName)", "تحذير: ملف قابل للتنفيذ ($fileName)"))
-          }
-          try {
-            val req = DownloadManager.Request(Uri.parse(dlUrl))
-              .setTitle(fileName)
-              .setMimeType(mimeType)
-              .addRequestHeader("User-Agent", userAgent)
-              .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-              .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
-            val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-            dm.enqueue(req)
-            vm.showToast(vm.tr("Downloading $fileName", "جاري تنزيل $fileName"))
+          val siteHost = try {
+            Uri.parse(dlUrl).host ?: dlUrl
           } catch (_: Exception) {
-            vm.showToast(vm.tr("Download failed", "فشل التنزيل"))
+            dlUrl
           }
+          val dangerous = Regex("\\.(exe|bat|cmd|scr|apk|js|vbs|ps1)$", RegexOption.IGNORE_CASE).containsMatchIn(fileName)
+          val displayName = if (dangerous) "⚠ $fileName" else fileName
+          vm.requestDownloadConfirm(
+            fileName = displayName,
+            site = siteHost,
+            onConfirm = {
+              try {
+                val req = DownloadManager.Request(Uri.parse(dlUrl))
+                  .setTitle(fileName)
+                  .setMimeType(mimeType)
+                  .addRequestHeader("User-Agent", userAgent)
+                  .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                  .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                dm.enqueue(req)
+                vm.showToast(vm.tr("Downloading $fileName", "جاري تنزيل $fileName"))
+              } catch (_: Exception) {
+                vm.showToast(vm.tr("Download failed", "فشل التنزيل"))
+              }
+            },
+            onCancel = {
+              vm.showToast(vm.tr("Download cancelled", "تم إلغاء التنزيل"))
+            },
+          )
         }
 
         vm.webViews[tab.id] = this

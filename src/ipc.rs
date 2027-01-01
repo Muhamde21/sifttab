@@ -11,6 +11,7 @@ pub enum UiToRust {
     NewTab { url: Option<String> },
     NewPrivateTab { url: Option<String> },
     PermissionDecision { id: u64, allow: bool },
+    DownloadConfirmDecision { id: u64, allow: bool },
     PanicTrim,
     TogglePinTab { id: u32 },
     ToggleNeverSleepSite { id: u32 },
@@ -191,6 +192,12 @@ pub enum RustToUi {
         kind: String,
         file_name: String,
         message: String,
+    },
+    DownloadConfirmPrompt {
+        id: u64,
+        file_name: String,
+        site: String,
+        url: String,
     },
     UpdateAvailable {
         version: String,

@@ -2,6 +2,12 @@
   const tabsContainer = document.getElementById("tabs-container");
   const newTabBtn = document.getElementById("new-tab-btn");
   const privateTabBtn = document.getElementById("private-tab-btn");
+  const dlConfirmBar = document.getElementById("dl-confirm-bar");
+  const dlConfirmName = document.getElementById("dl-confirm-name");
+  const dlConfirmSite = document.getElementById("dl-confirm-site");
+  const dlConfirmAllow = document.getElementById("dl-confirm-allow");
+  const dlConfirmDeny = document.getElementById("dl-confirm-deny");
+  let activeDlConfirmId = null;
   const permBar = document.getElementById("perm-bar");
   const permText = document.getElementById("perm-text");
   const permAllow = document.getElementById("perm-allow");
@@ -818,6 +824,7 @@
         lastActiveDl = actDl;
         dlBadgeText.hidden = actDl === 0;
         if (actDl > 0) dlBadgeText.textContent = String(actDl);
+        if (downloadsBtn) downloadsBtn.classList.toggle("has-active", actDl > 0);
       }
 
       const isHttp = u.startsWith("http://");
@@ -912,6 +919,12 @@
     } else if (msg.type === "set_theme" && msg.theme) {
       document.documentElement.dataset.theme = msg.theme;
       if (window.__siftAccentHex) applyFullWallpaperPalette(window.__siftAccentHex);
+    } else if (msg.type === "download_confirm_prompt") {
+      activeDlConfirmId = msg.id;
+      if (dlConfirmName) dlConfirmName.textContent = msg.file_name || "download";
+      if (dlConfirmSite) dlConfirmSite.textContent = msg.site || "";
+      if (dlConfirmBar) dlConfirmBar.hidden = false;
+      syncChromeHeightOuter();
     } else if (msg.type === "permission_prompt") {
       activePermId = msg.id;
       permText.textContent = t("perm_requests", {
@@ -961,6 +974,7 @@
   function syncChromeHeightOuter() {
     let barsHeight = 0;
     if (permBar && !permBar.hidden) barsHeight += 32;
+    if (dlConfirmBar && !dlConfirmBar.hidden) barsHeight += 50;
     if (dlToast && !dlToast.hidden) barsHeight += 42;
     if (quickSwitcher && !quickSwitcher.hidden) barsHeight += 38;
     if (updatePill && !updatePill.hidden) barsHeight += 32;
@@ -1017,6 +1031,18 @@
       quickSwitcher.hidden = true;
       syncChromeHeightOuter();
     }
+  });
+  if (dlConfirmAllow) dlConfirmAllow.addEventListener("click", () => {
+    if (activeDlConfirmId !== null) send({ type: "download_confirm_decision", id: activeDlConfirmId, allow: true });
+    activeDlConfirmId = null;
+    if (dlConfirmBar) dlConfirmBar.hidden = true;
+    syncChromeHeightOuter();
+  });
+  if (dlConfirmDeny) dlConfirmDeny.addEventListener("click", () => {
+    if (activeDlConfirmId !== null) send({ type: "download_confirm_decision", id: activeDlConfirmId, allow: false });
+    activeDlConfirmId = null;
+    if (dlConfirmBar) dlConfirmBar.hidden = true;
+    syncChromeHeightOuter();
   });
   if (permAllow) permAllow.addEventListener("click", () => {
     if (activePermId !== null) send({ type: "permission_decision", id: activePermId, allow: true });

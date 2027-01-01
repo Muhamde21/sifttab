@@ -47,6 +47,13 @@ data class PendingPermission(
   val onDeny: () -> Unit,
 )
 
+data class PendingDownload(
+  val fileName: String,
+  val site: String,
+  val onConfirm: () -> Unit,
+  val onCancel: () -> Unit,
+)
+
 data class BrowserUiState(
   val tabs: List<BrowserTab> = listOf(BrowserTab(id = 1)),
   val activeTabId: Int = 1,
@@ -60,6 +67,7 @@ data class BrowserUiState(
   val findQuery: String = "",
   val toastMessage: String? = null,
   val pendingPermission: PendingPermission? = null,
+  val pendingDownload: PendingDownload? = null,
   val availableUpdate: UpdateInfo? = null,
 ) {
   val activeTab: BrowserTab?
@@ -430,6 +438,21 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     } + SitePermission(p.origin, p.kind, allow)).takeLast(300)
     store.savePermissions(updated)
     _state.update { it.copy(permissions = updated, pendingPermission = null) }
+  }
+
+  fun requestDownloadConfirm(
+    fileName: String,
+    site: String,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit = {},
+  ) {
+    _state.update { it.copy(pendingDownload = PendingDownload(fileName, site, onConfirm, onCancel)) }
+  }
+
+  fun resolvePendingDownload(allow: Boolean) {
+    val d = _state.value.pendingDownload ?: return
+    _state.update { it.copy(pendingDownload = null) }
+    if (allow) d.onConfirm() else d.onCancel()
   }
 
   fun revokePermission(origin: String, kind: String) {

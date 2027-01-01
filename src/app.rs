@@ -159,10 +159,143 @@ pub struct App {
     pub dl_popup_view: Option<WebView>,
     pub dl_popup_height: u32,
     pub pending_permissions: std::collections::HashMap<u64, (String, String)>,
+    pub pending_download_confirms: std::collections::HashMap<u64, PendingDownloadConfirm>,
+    pub next_dl_confirm_id: u64,
+}
+
+pub struct PendingDownloadConfirm {
+    pub tab_id: u32,
+    pub deferral_id: u64,
+    pub url: String,
+    pub file_name: String,
+    pub suggested_name: Option<String>,
+    pub mime_type: String,
+    pub referrer: Option<String>,
+    pub cookies: Option<String>,
+    pub probe: ProbeMetadata,
 }
 
 const TAB_INIT_SCRIPT: &str = r#"
 (function() {
+    // Lightweight anti-fingerprinting shield for external web pages (skips internal lite:// UI).
+    if (!window.__siftAntiFp) {
+        try {
+            const proto = (location && location.protocol) || "";
+            const host = (location && location.hostname) || "";
+            const isInternal = proto === "lite:" || /^lite\./i.test(host);
+            if (!isInternal) {
+                window.__siftAntiFp = true;
+                let seed = ((Math.random() * 0xFFFFFFFF) >>> 0) || 0x9E3779B9;
+                for (let i = 0; i < host.length; i++) {
+                    seed = (((seed << 5) - seed) + host.charCodeAt(i)) >>> 0;
+                }
+                const nextRand = function() {
+                    seed ^= seed << 13; seed >>>= 0;
+                    seed ^= seed >>> 17; seed >>>= 0;
+                    seed ^= seed << 5; seed >>>= 0;
+                    return seed;
+                };
+                const noiseByte = (nextRand() & 1) ? 1 : -1;
+                const audioOffset = ((nextRand() & 255) - 128) * 1e-7;
+
+                const defineVal = function(obj, prop, val) {
+                    try {
+                        Object.defineProperty(obj, prop, {
+                            get: function() { return val; },
+                            configurable: true
+                        });
+                    } catch (_) {}
+                };
+                if (typeof navigator === "object" && navigator) {
+                    defineVal(navigator, "hardwareConcurrency", 4);
+                    defineVal(navigator, "deviceMemory", 4);
+                    defineVal(navigator, "globalPrivacyControl", true);
+                    defineVal(navigator, "doNotTrack", "1");
+                    if (typeof navigator.getBattery === "function") {
+                        navigator.getBattery = function() {
+                            return Promise.resolve({
+                                charging: true,
+                                chargingTime: 0,
+                                dischargingTime: Infinity,
+                                level: 1,
+                                onchargingchange: null,
+                                onchargingtimechange: null,
+                                ondischargingtimechange: null,
+                                onlevelchange: null,
+                                addEventListener: function() {},
+                                removeEventListener: function() {},
+                                dispatchEvent: function() { return false; }
+                            });
+                        };
+                    }
+                }
+                const patchWebGL = function(Ctor) {
+                    if (!Ctor || !Ctor.prototype || !Ctor.prototype.getParameter) return;
+                    const orig = Ctor.prototype.getParameter;
+                    Ctor.prototype.getParameter = function(p) {
+                        if (p === 0x9245) return "Google Inc. (Generic)";
+                        if (p === 0x9246) return "ANGLE (Generic Renderer)";
+                        return orig.apply(this, arguments);
+                    };
+                };
+                if (typeof WebGLRenderingContext !== "undefined") patchWebGL(WebGLRenderingContext);
+                if (typeof WebGL2RenderingContext !== "undefined") patchWebGL(WebGL2RenderingContext);
+
+                if (typeof CanvasRenderingContext2D !== "undefined" && CanvasRenderingContext2D.prototype.getImageData) {
+                    const origGet = CanvasRenderingContext2D.prototype.getImageData;
+                    CanvasRenderingContext2D.prototype.getImageData = function(sx, sy, sw, sh) {
+                        const img = origGet.apply(this, arguments);
+                        try {
+                            const d = img && img.data;
+                            if (d && d.length >= 4 && d.length <= 262144) {
+                                const step = Math.max(4, Math.floor(d.length / 64) & ~3);
+                                for (let i = 0; i < d.length; i += step) {
+                                    const v = d[i] + noiseByte;
+                                    d[i] = v < 0 ? 0 : (v > 255 ? 255 : v);
+                                }
+                            }
+                        } catch (_) {}
+                        return img;
+                    };
+                }
+                if (typeof HTMLCanvasElement !== "undefined" && HTMLCanvasElement.prototype.toDataURL) {
+                    const origToData = HTMLCanvasElement.prototype.toDataURL;
+                    const touchedCanvas = new WeakSet();
+                    HTMLCanvasElement.prototype.toDataURL = function() {
+                        try {
+                            const w = this.width | 0, h = this.height | 0;
+                            if (w > 0 && h > 0 && w * h <= 65536 && !touchedCanvas.has(this)) {
+                                const ctx = this.getContext && this.getContext("2d");
+                                if (ctx) {
+                                    touchedCanvas.add(this);
+                                    const px = ctx.getImageData(0, 0, 1, 1);
+                                    ctx.putImageData(px, 0, 0);
+                                }
+                            }
+                        } catch (_) {}
+                        return origToData.apply(this, arguments);
+                    };
+                }
+                if (typeof AudioBuffer !== "undefined" && AudioBuffer.prototype.getChannelData) {
+                    const origChan = AudioBuffer.prototype.getChannelData;
+                    const patched = new WeakSet();
+                    AudioBuffer.prototype.getChannelData = function() {
+                        const buf = origChan.apply(this, arguments);
+                        try {
+                            if (buf && buf.length > 0 && !patched.has(buf)) {
+                                patched.add(buf);
+                                const step = Math.max(1, Math.floor(buf.length / 64));
+                                for (let i = 0; i < buf.length; i += step) {
+                                    buf[i] = buf[i] + audioOffset;
+                                }
+                            }
+                        } catch (_) {}
+                        return buf;
+                    };
+                }
+            }
+        } catch (_) {}
+    }
     // Throttle requestAnimationFrame on hidden background tabs to slash idle CPU/battery
     // while keeping the active tab at full native 60/120fps and never pausing audio/video.
     if (typeof window.requestAnimationFrame === "function" && !window.__siftRafWrapped) {
@@ -549,6 +682,8 @@ impl App {
             dl_popup_view: None,
             dl_popup_height: 220,
             pending_permissions: std::collections::HashMap::new(),
+            pending_download_confirms: std::collections::HashMap::new(),
+            next_dl_confirm_id: 1,
         };
 
         if !app.restore_session() {
@@ -909,6 +1044,67 @@ impl App {
                         self.settings.save(&self.settings_path);
                         if let Ok(mut c) = self.lite_cache.write() {
                             c.settings = self.settings.clone();
+                        }
+                    }
+                }
+            }
+            UiToRust::DownloadConfirmDecision { id, allow } => {
+                if let Some(pending) = self.pending_download_confirms.remove(&id) {
+                    if !allow {
+                        webview2_ext::complete_download_deferral(pending.deferral_id, true);
+                        self.emit_download_toast(
+                            "cancelled",
+                            &pending.file_name,
+                            "Download cancelled",
+                        );
+                        self.sync_ui();
+                    } else {
+                        let req = DownloadRequest {
+                            url: pending.url.clone(),
+                            suggested_name: pending.suggested_name,
+                            mime_type: pending.mime_type,
+                            referrer: pending.referrer,
+                            cookies: pending.cookies,
+                            expected_sha256: None,
+                            source_tab_id: Some(pending.tab_id),
+                        };
+                        match self
+                            .download_manager
+                            .enqueue_download(req, Some(pending.probe))
+                        {
+                            Ok(dl_id) => {
+                                webview2_ext::complete_download_deferral(
+                                    pending.deferral_id,
+                                    true,
+                                );
+                                log::info!(
+                                    "Confirmed & intercepted download #{dl_id} from tab {}: {}",
+                                    pending.tab_id,
+                                    crate::storage::sanitize_history_url(&pending.url)
+                                );
+                                self.emit_download_toast(
+                                    "started",
+                                    &pending.file_name,
+                                    "Downloading now — click Downloads to view",
+                                );
+                                self.sync_ui();
+                            }
+                            Err(reason) if reason.starts_with("Blocked ") => {
+                                webview2_ext::complete_download_deferral(
+                                    pending.deferral_id,
+                                    true,
+                                );
+                                log::warn!("AV/Safety blocked download: {reason}");
+                                self.emit_download_toast("blocked", &pending.file_name, &reason);
+                                self.sync_ui();
+                            }
+                            Err(reason) => {
+                                log::warn!("Falling back to WebView2 download ({reason})");
+                                webview2_ext::complete_download_deferral(
+                                    pending.deferral_id,
+                                    false,
+                                );
+                            }
                         }
                     }
                 }
@@ -3142,50 +3338,62 @@ impl App {
     ) {
         match probe_result {
             Ok(probe) => {
-                let req = DownloadRequest {
-                    url: url.clone(),
-                    suggested_name,
-                    mime_type,
-                    referrer,
-                    cookies,
-                    expected_sha256: None,
-                    source_tab_id: Some(tab_id),
+                let raw_name = suggested_name
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .or_else(|| {
+                        url.rsplit('/')
+                            .next()
+                            .and_then(|s| s.split('?').next())
+                            .filter(|s| !s.is_empty())
+                    })
+                    .unwrap_or("download")
+                    .to_string();
+                let safe_name = crate::downloader::state::sanitize_filename(&raw_name);
+                if let crate::downloader::safety::PreDownloadVerdict::Block(reason) =
+                    crate::downloader::safety::assess_pre_download(&url, &safe_name, &mime_type)
+                {
+                    webview2_ext::complete_download_deferral(deferral_id, true);
+                    log::warn!("AV/Safety blocked download before prompt: {reason}");
+                    self.emit_download_toast("blocked", &safe_name, &format!("Blocked: {reason}"));
+                    self.sync_ui();
+                    return;
+                }
+                let site = extract_origin_parts(&url)
+                    .map(|(_, h)| h.to_string())
+                    .or_else(|| {
+                        referrer
+                            .as_deref()
+                            .and_then(extract_origin_parts)
+                            .map(|(_, h)| h.to_string())
+                    })
+                    .unwrap_or_else(|| String::from("Unknown site"));
+                let confirm_id = self.next_dl_confirm_id;
+                self.next_dl_confirm_id += 1;
+                self.pending_download_confirms.insert(
+                    confirm_id,
+                    PendingDownloadConfirm {
+                        tab_id,
+                        deferral_id,
+                        url: url.clone(),
+                        file_name: safe_name.clone(),
+                        suggested_name,
+                        mime_type,
+                        referrer,
+                        cookies,
+                        probe,
+                    },
+                );
+                let prompt = RustToUi::DownloadConfirmPrompt {
+                    id: confirm_id,
+                    file_name: safe_name,
+                    site,
+                    url,
                 };
-                match self.download_manager.enqueue_download(req, Some(probe)) {
-                    Ok(dl_id) => {
-                        webview2_ext::complete_download_deferral(deferral_id, true);
-                        log::info!(
-                            "Intercepted download #{dl_id} from tab {tab_id}: {}",
-                            crate::storage::sanitize_history_url(&url)
-                        );
-                        let fname = url
-                            .rsplit('/')
-                            .next()
-                            .unwrap_or("download")
-                            .split('?')
-                            .next()
-                            .unwrap_or("download");
-                        self.emit_download_toast("started", fname, "Download started (Ctrl+J)");
-                        self.sync_ui();
-                    }
-                    Err(reason) if reason.starts_with("Blocked ") => {
-                        // Keep cancelled in WebView2 so the dangerous file NEVER downloads!
-                        webview2_ext::complete_download_deferral(deferral_id, true);
-                        let fname = url
-                            .rsplit('/')
-                            .next()
-                            .unwrap_or("file")
-                            .split('?')
-                            .next()
-                            .unwrap_or("file");
-                        log::warn!("AV/Safety blocked download: {reason}");
-                        self.emit_download_toast("blocked", fname, &reason);
-                        self.sync_ui();
-                    }
-                    Err(reason) => {
-                        log::warn!("Falling back to WebView2 download ({reason})");
-                        webview2_ext::complete_download_deferral(deferral_id, false);
-                    }
+                if let Ok(payload) = serde_json::to_string(&prompt) {
+                    let _ = self
+                        .chrome_view
+                        .evaluate_script(&format!("window.__onRustMessage({payload});"));
                 }
             }
             Err(reason) => {
@@ -4202,6 +4410,22 @@ mod tests {
             "https://evil.com/",
             "javascript:alert(1)"
         ));
+    }
+
+    #[test]
+    fn anti_fingerprint_shield_is_present_and_skips_lite() {
+        assert!(TAB_INIT_SCRIPT.contains("__siftAntiFp"));
+        assert!(TAB_INIT_SCRIPT.contains("proto === \"lite:\""));
+        assert!(TAB_INIT_SCRIPT.contains("0x9245"));
+        assert!(TAB_INIT_SCRIPT.contains("0x9246"));
+        assert!(TAB_INIT_SCRIPT.contains("hardwareConcurrency"));
+        assert!(TAB_INIT_SCRIPT.contains("deviceMemory"));
+        assert!(TAB_INIT_SCRIPT.contains("globalPrivacyControl"));
+        assert!(TAB_INIT_SCRIPT.contains("getBattery"));
+        assert!(TAB_INIT_SCRIPT.contains("getImageData"));
+        assert!(TAB_INIT_SCRIPT.contains("toDataURL"));
+        assert!(TAB_INIT_SCRIPT.contains("getChannelData"));
+        assert!(TAB_INIT_SCRIPT.contains("touchedCanvas"));
     }
 
     #[test]
